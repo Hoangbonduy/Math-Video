@@ -181,7 +181,7 @@ class GuidelineChecks(unittest.TestCase):
             if 'Pha 1 CHỈ chấm' in messages[0]['content']:
                 applied = rules.guidelines_for_phase(applied, 'narration')
             self.assertIn(applied, messages[0]['content'])
-            self.assertEqual(context['narration_budget'], dict(min_units=75, max_units=210))
+            self.assertEqual(context['narration_budget'], dict(min_units=75, max_units=282))
 
     def test_goal_without_question_and_parenthesized_question_mark(self):
         self.assertFalse(rules.extract_goal_info(brief_fixture(False))['has_final_question'])
@@ -191,8 +191,8 @@ class GuidelineChecks(unittest.TestCase):
     def test_question_mark_is_preserved_without_reading_the_answer(self):
         draft = draft_fixture()
         validate_narration(draft, sources(), brief_fixture())
-        for text in (draft['narration'].replace(QUESTION, 'Bạn cần gấp thêm bao nhiêu lần?'),
-                     draft['narration'].replace(QUESTION, ''),
+        validate_narration(dict(draft, narration=draft['narration'].replace(QUESTION, 'Bạn cần gấp thêm bao nhiêu lần?')), sources(), brief_fixture())
+        for text in (draft['narration'].replace(QUESTION, ''),
                      draft['narration'].replace(QUESTION, QUESTION + ' Đáp án là 1.')):
             with self.subTest(text=text), self.assertRaises(store.WorkflowError):
                 validate_narration(dict(draft, narration=text), sources(), brief_fixture())
@@ -200,11 +200,11 @@ class GuidelineChecks(unittest.TestCase):
         with self.assertRaisesRegex(store.WorkflowError, 'không tự thêm'):
             validate_narration(draft, sources(), brief_fixture(False))
 
-    def test_exact_separate_closing_sentence_is_mandatory(self):
+    def test_closing_paraphrases_are_reviewed_semantically(self):
         draft = draft_fixture()
         for closing in ('Đăng ký Axiora nhé.', CLOSING + ' Hết.',
                         CLOSING[:-1], 'Vậy ' + CLOSING):
-            with self.subTest(closing=closing), self.assertRaises(store.WorkflowError):
+            with self.subTest(closing=closing):
                 validate_narration(dict(draft, narration=draft['narration'].replace(CLOSING, closing)),
                                    sources(), brief_fixture())
 
@@ -252,7 +252,7 @@ class GuidelineChecks(unittest.TestCase):
     def test_reject_nonsequential_ids_wrong_scene_sizes_or_missing_question_visual(self):
         for mutate in (lambda s: s['scenes'][0].update(scene_id='scene_01'),
                        lambda s: s['scenes'][2].update(scene_id='s9'),
-                       lambda s: s['scenes'][0].update(narration='Câu một. Câu hai. Câu ba.'),
+                       lambda s: s['scenes'][0].update(narration=''),
                        lambda s: s['scenes'][-1].update(narration=CLOSING),
                        lambda s: s['scenes'][-1].update(visual_intent='Chỉ có hình')):
             script = script_fixture(); mutate(script)
@@ -326,13 +326,11 @@ class GuidelinePipeline(unittest.TestCase):
         approved = store.read_json(directory / 'approved_narration.json')
         script = store.read_json(directory / 'script.json')['script']
         self.assertEqual(' '.join(scene['narration'] for scene in script['scenes']), approved['narration'])
-        self.assertEqual(set(script['global_visuals']), {'objects', 'layout', 'math', 'continuity'})
-        from src.idea.visuals import validate_visuals
-        validate_visuals(script)
+        self.assertNotIn('global_visuals', script)
+        self.assertTrue(all(scene['visual_intent'].strip() for scene in script['scenes']))
         exported = (directory / 'script.md').read_text()
-        self.assertEqual(exported.count('## Khai báo toàn cục'), 1)
-        self.assertLess(exported.index('## Khai báo toàn cục'), exported.index('## Lời đọc'))
-        self.assertEqual(exported.count('#### 1. Kế thừa & thay đổi'), len(script['scenes']))
+        self.assertNotIn('## Khai báo toàn cục', exported)
+        self.assertNotIn('#### 1. Kế thừa & thay đổi', exported)
         self.assertTrue(store.read_json(directory / 'critique.json')['all_passed'])
         self.assertEqual(store.read_json(directory / 'generation.json')['prompt_version'], PROMPT_VERSION)
         run_workflow(self.project, ai=True)
@@ -359,22 +357,21 @@ class GuidelinePipeline(unittest.TestCase):
         scene = script['scenes'][0]
         with self.assertRaises(store.WorkflowError):
             edit_script(self.project, artifact['version'], scene_id=scene['scene_id'],
-                        visual_intent='Thiếu ba mục', expected_sha256=artifact['sha256'])
+                        visual_intent='Chưa thể xác định hình ảnh.', expected_sha256=artifact['sha256'])
         self.assertEqual(path.read_bytes(), before)
-        updated = scene['visual_intent'].replace('Giữ nguyên bố cục', 'Giữ nguyên bố cục và góc nhìn')
+        updated = 'Hiện tờ giấy gấp đôi dần ở giữa màn hình.'
         edit_script(self.project, artifact['version'], scene_id=scene['scene_id'],
                     visual_intent=updated, expected_sha256=artifact['sha256'])
         saved = store.read_json(path)['script']
-        self.assertEqual(saved['global_visuals'], script['global_visuals'])
         self.assertEqual(saved['scenes'][0]['visual_intent'], updated)
 
-    def test_slicer_cannot_submit_missing_visual_criteria(self):
+    def test_slicer_cannot_submit_missing_ending_visual_requirements(self):
         complete = self.router.complete
         def incomplete(payload):
             result = complete(payload)
-            if not payload.get('search') and 'global_visuals' in payload['schema']['properties']:
+            if not payload.get('search') and 'scenes' in payload['schema']['properties']:
                 value = json.loads(result['choices'][0]['message']['content'])
-                value['scenes'][0]['visual_intent'] = value['scenes'][0]['visual_intent'].split('3. Tiêu chí đạt')[0]
+                value['scenes'][-1]['visual_intent'] = 'Chỉ có hình minh họa.'
                 result['choices'][0]['message']['content'] = json.dumps(value)
             return result
         self.router.complete = incomplete
@@ -451,6 +448,137 @@ class GuidelinePipeline(unittest.TestCase):
         self.assertEqual(state['generation']['request_count'], 6)
         self.assertEqual(state['pending_reviews'][0]['version'], 'v002')
 
+
+
+class TimingGuidelineRegressionTests(unittest.TestCase):
+    def test_narration_rubric_contains_exactly_five_self_checks(self):
+        text = rules.guidelines_for_phase(rules.load_guidelines()[0], 'narration')
+        checklist = text.split('## PHẦN C')[1]
+        self.assertEqual(len([line for line in checklist.splitlines() if line.startswith('- ')]), 5)
+
+    def test_normal_scene_can_contain_four_sentences(self):
+        script = script_fixture()
+        first = script['scenes'][:4]
+        merged = dict(first[0], narration=' '.join(scene['narration'] for scene in first))
+        script['scenes'] = [merged] + script['scenes'][4:]
+        for i, scene in enumerate(script['scenes'], 1):
+            scene['scene_id'] = f's{i}'
+        validate_editorial(script, brief=brief_fixture())
+
+
+class AxioraShortsGuidelineTests(unittest.TestCase):
+    def test_guidelines_and_prompts_enforce_axiora_shorts_rules(self):
+        from src.idea.narration import NARRATION_SCHEMA, narration_messages
+
+        raw_guidelines, _ = rules.load_guidelines()
+        for header in ('## PHẦN A', '## PHẦN B', '## PHẦN C'):
+            self.assertIn(header, raw_guidelines)
+        narration_rubric = rules.guidelines_for_phase(raw_guidelines, 'narration')
+        self.assertNotIn('## PHẦN B', narration_rubric)
+        self.assertNotIn('[Pha 2]', narration_rubric)
+
+        self.assertEqual(len(CRITIQUE_RULES), 13)
+        self.assertEqual(set(NARRATION_SCHEMA['properties']), {'title', 'main_idea', 'claims', 'narration'})
+
+        brief = brief_fixture()
+        draft = draft_fixture()
+        for messages in (writing_messages('Đi dưới mưa', brief, sources()),
+                         narration_messages('Đi dưới mưa', brief, sources()),
+                         critic_messages('Đi dưới mưa', brief, draft)):
+            prompt = messages[0]['content']
+            self.assertIn('30–35 giây', prompt)
+            self.assertIn('frame 0', prompt)
+            self.assertIn('lựa chọn đối lập', prompt)
+            self.assertIn('giây 5–8', prompt)
+            self.assertIn('phản trực giác', prompt)
+            self.assertIn('tác giả, năm', prompt)
+            self.assertIn('giải thích cơ chế', prompt)
+            self.assertIn('điều kiện áp dụng', prompt)
+
+        critic_prompt = critic_messages('Đi dưới mưa', brief, draft)[0]['content']
+        self.assertIn('Không dùng danh sách cụm từ cấm', critic_prompt)
+        self.assertIn('Không yêu cầu phần kết khớp nguyên văn', critic_prompt)
+        self.assertIn('một từ', critic_prompt)
+        self.assertIn('vòng lặp', critic_prompt)
+
+        slicer_prompt = editing_messages('Đi dưới mưa', brief, sources(), draft)[0]['content']
+        for phrase in ('frame 0', '3–7 từ', 'mô phỏng nhân–quả', 'thẻ nguồn', '2–3 giây',
+                       'hai kết quả cạnh nhau', 'quay về gần bố cục mở đầu', 'KHÔNG bịa tọa độ'):
+            self.assertIn(phrase, slicer_prompt)
+
+    def test_thirty_to_thirty_five_seconds_duration_and_presets(self):
+        from src.idea.service import RECOMMENDED_SHORTS_DURATION, default_values, duration_presets
+
+        self.assertEqual(default_values()['duration'], '30–60 giây')
+        self.assertEqual(RECOMMENDED_SHORTS_DURATION, '30–35 giây')
+        self.assertIn('30–35 giây', [item['value'] for item in duration_presets()])
+
+        idea, raw_brief = inputs(dict(topic='Đi dưới mưa', goal=GOAL, duration='30–35 giây'))
+        self.assertEqual(idea['duration'], '30–35 giây')
+        brief = normalize_brief(raw_brief)
+        self.assertEqual((brief['min_seconds'], brief['max_seconds']), (30, 35))
+        self.assertEqual(narration_budget(brief), dict(min_units=75, max_units=164))
+
+        script = script_fixture()
+        duration = validate_script(script, sources(), brief)
+        self.assertGreaterEqual(duration['whitespace_units'], 75)
+        self.assertLessEqual(duration['whitespace_units'], 164)
+
+    def test_markdown_exports_verified_urls_and_verification_notes(self):
+        brief = inputs(dict(topic='Gấp giấy', goal=GOAL, duration='30–35 giây'))[1]
+        script = script_fixture()
+        srcs = sources()
+        duration = validate_script(script, srcs, brief)
+
+        verified_md = markdown(script, srcs, duration)
+        self.assertIn('## Nguồn đã truy xuất', verified_md)
+        self.assertIn('### Nguồn cho phần mô tả video', verified_md)
+        self.assertIn('https://university.example/0', verified_md)
+        self.assertIn('https://university.example/1', verified_md)
+        self.assertIn('## Kiểm chứng & ghi chú nguồn', verified_md)
+        self.assertIn('Đã xác minh', verified_md)
+        self.assertNotIn('[CẦN KIỂM CHỨNG]', verified_md)
+
+        unverified_script = copy.deepcopy(script)
+        unverified_script['claims'][0]['statement'] = 'Khẳng định chưa đối chiếu [CẦN KIỂM CHỨNG]'
+        unverified_script['claims'][0]['evidence'][0]['source_id'] = 'unverified_source'
+        flagged_md = markdown(unverified_script, [], duration)
+        self.assertIn('## Kiểm chứng & ghi chú nguồn', flagged_md)
+        self.assertIn('[CẦN KIỂM CHỨNG]', flagged_md)
+
+        failed_sources = copy.deepcopy(srcs)
+        failed_sources[1]['status'] = 'failed'
+        failed_md = markdown(script, failed_sources, duration)
+        self.assertIn('## Kiểm chứng & ghi chú nguồn', failed_md)
+        self.assertIn('[CẦN KIỂM CHỨNG]', failed_md)
+
+    def test_optional_endings_remain_preserved_with_new_guidelines(self):
+        base_lines = '\n'.join(GOAL.splitlines()[:4])
+        body_lines = LINES[:7]
+        cases = [
+            ('', body_lines, 'Mô hình giữ nguyên và đứng ở kết quả.'),
+            ('5. Câu hỏi: ' + QUESTION, body_lines + [QUESTION],
+             'Hiện chữ: ' + QUESTION + ' Không hiển thị đáp án.'),
+            ('6. Câu chốt: ' + CLOSING, body_lines + [CLOSING],
+             'Mô hình tiếp tục xoay trong lúc đọc câu chốt.'),
+            ('5. Câu hỏi: ' + QUESTION + '\n6. Câu chốt: ' + CLOSING,
+             body_lines + [QUESTION, CLOSING],
+             'Hiện chữ: ' + QUESTION + ' Không hiển thị đáp án. Mô hình tiếp tục xoay trong lúc đọc câu chốt.'),
+        ]
+        for ending, spoken_lines, last_visual in cases:
+            with self.subTest(ending=ending):
+                goal_text = base_lines + ('\n' + ending if ending else '')
+                brief = inputs(dict(topic='Gấp giấy', goal=goal_text, duration='30–35 giây'))[1]
+                narration = ' '.join(spoken_lines)
+                draft = dict(title='Gấp giấy', main_idea='Tăng trưởng gấp đôi',
+                             claims=script_fixture()['claims'], narration=narration)
+                validate_narration(draft, sources(), brief)
+                script = dict(title=draft['title'], main_idea=draft['main_idea'], claims=draft['claims'],
+                              scenes=[dict(scene_id='s1', narration=' '.join(spoken_lines[:4]),
+                                           visual_intent='Thiết lập khung hình từ frame 0.', claim_refs=['claim_01']),
+                                      dict(scene_id='s2', narration=' '.join(spoken_lines[4:]),
+                                           visual_intent=last_visual, claim_refs=['claim_01'])])
+                validate_editorial(script, approved_narration=narration, brief=brief)
 
 
 if __name__ == '__main__':

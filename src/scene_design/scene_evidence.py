@@ -109,7 +109,17 @@ def sheets(root, work, frames, resolution):
 
 
 
-def build_checks(ref,metadata,design,spans,complete):
+def collect_frames(root, work, ref, metadata, frame_budget=180, *, extract_frames=True):
+    """Extract frames and contact sheets unless visual frame extraction is disabled."""
+    if not extract_frames:
+        return [], [], [], True
+    video = metadata['video']
+    frames, spans, complete = extract(root, work, ref, metadata, frame_budget)
+    contact_sheets = sheets(root, work, frames, [video['width'], video['height']])
+    return frames, contact_sheets, spans, complete
+
+
+def build_checks(ref,metadata,design,spans=None,complete=True):
     telemetry=metadata['video'].get('layout_telemetry',{})
     # Measurements are feedback for the reviewer, never a hidden planning gate.
     issues=copy.deepcopy(telemetry.get('issues',[]))
@@ -141,6 +151,8 @@ def verify(root,story,design,manifest,checks):
             changed('Review inputs changed')
         if fingerprint(checks)!=record['checks_sha256']:changed('Render checks changed')
         verified_sources(root,record['reference'],design,story)
+        if not isinstance(manifest.get('frames'), list) or not isinstance(manifest.get('contact_sheets'), list) or not isinstance(manifest.get('encoded_visual_states'), list):
+            changed('Missing/invalid review evidence lists')
         for item in manifest['frames']+manifest['contact_sheets']+record['artifacts']:
             if store.digest(store.project_path(root,item['path']))!=item['sha256']:
                 changed('Review evidence changed')

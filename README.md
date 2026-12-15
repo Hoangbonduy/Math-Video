@@ -1,24 +1,37 @@
-# Math-Video-v2
+# Math-Video
 
-Dự án thử nghiệm riêng. Phần 1 tạo và duyệt kịch bản; phần 2 tạo, render và kiểm tra cảnh đầu tiên của kịch bản đã duyệt. Các cảnh tiếp theo, âm thanh và ghép video chưa được kết nối.
+Math-Video tạo video bằng AI, sử dụng React và Remotion để dựng các cảnh, Codex cho việc code tạo video. Bạn có thể tạo và duyệt kịch bản, tạo từng cảnh, rồi xuất video có lời đọc, nhạc nền và phụ đề.
 
-Luồng cảnh dùng Manim và đọc có chọn lọc tài liệu ở references/manim-0.22.1. API và signature của Manim thực tế được kiểm tra trước khi sinh mã. Kết quả, job và bản nháp lưu trong data/projects của v2; phần mềm không tự tạo các cảnh tiếp theo.
+## Cài đặt trong WSL
 
-## Chạy trong WSL
+Cần Conda và Codex CLI đã đăng nhập. Kết nối Internet để tải phụ thuộc và tạo lời đọc bằng Edge TTS.
 
-Cần Python 3.11 trở lên, Manim 0.22.1 (cùng các phụ thuộc hệ thống của Manim), FFmpeg, PyYAML và Codex CLI đã đăng nhập. Có thể dùng môi trường video của dự án gốc:
+```bash
+cd /home/hoang/experiments/Math-Video
+conda env create -f environment.yml
+conda activate video
+cd remotion
+npm ci
+npm run browser
+cd ..
+```
 
-    cd ~/experiments/Math-Video-v2
-    conda activate video
-    python main.py serve-review --port 8765
+Nếu môi trường `video` đã tồn tại, cập nhật bằng lệnh:
 
-Mở http://127.0.0.1:8765 và mở project. Sau khi duyệt kịch bản, vào Thiết kế cảnh, chọn cảnh đầu và bấm Tạo cảnh này. Việc tạo cảnh dùng Codex thật và hạn mức tài khoản. Duyệt kết quả sau khi kiểm tra.
+```bash
+conda env update -n video -f environment.yml
+```
 
-## Kiểm thử
+Thư mục `remotion/` đang được bỏ qua trong Git. Bạn cần có thư mục này và `package-lock.json` trên máy để cài các phụ thuộc Remotion.
 
-    python -m unittest tests.test_generation tests.test_content src.idea.test_guideline_pipeline src.idea.test_guideline_revision
-    python -m pytest -q tests/test_scene_code_pipeline.py::test_real_direct_pipeline_and_native_final
+## Chạy dashboard
 
-Kiểm thử render trên dùng AI giả và Manim thật; không khẳng định mọi kịch bản thực tế đều tạo cảnh thành công. Bộ tests.test_narration được sao chép nguyên trạng, có các trường hợp thất bại cả ở dự án gốc.
+```bash
+cd /home/hoang/experiments/Math-Video
+conda activate video
+python main.py serve-review --port 8765
+```
 
-Chính sách kiểm tra kế hoạch và cách chuyển các nhóm cũ: [docs/planning-gates.md](docs/planning-gates.md).
+Mở http://127.0.0.1:8765 trong trình duyệt. Nếu cổng đã được sử dụng, đổi thành `--port 8766`.
+
+Trên dashboard, tạo và duyệt kịch bản, kiểm tra các cảnh, sau đó vào **Xuất video** để chọn giọng đọc và nhạc nền. Kết quả được lưu trong `data/projects/`. Việc tạo cảnh dùng Codex CLI và hạn mức tài khoản.

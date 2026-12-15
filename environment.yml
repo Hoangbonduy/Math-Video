@@ -1,0 +1,17 @@
+name: video
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.12
+  - nodejs=22
+  - ffmpeg
+  - av>=13
+  - pillow>=10
+  - pyyaml>=6
+  - numpy
+  - requests
+  - pip
+  - pip:
+      - pytest>=8
+      - edge-tts>=7.4.2,<8

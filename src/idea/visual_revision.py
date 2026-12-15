@@ -7,7 +7,7 @@ from pathlib import Path
 from src.shared import _workflow_store as store,workflow as wf
 from src.shared._workflow_store import WorkflowError
 from src.shared.job_session import _job_lock
-from src.idea.content import VISUAL_SCRIPT_SCHEMA,check_schema,validate_script,markdown
+from src.idea.content import SCRIPT_SCHEMA,VISUAL_SCRIPT_SCHEMA,check_schema,validate_script,markdown
 from src.idea.narration import validate_editorial
 from src.idea.visuals import validate_visuals,require_visual_readiness
 
@@ -37,8 +37,11 @@ def stage(project_dir,candidate,expected_sha256):
         new=[(s['scene_id'],s['narration'],s['claim_refs']) for s in candidate.get('scenes',[])]
         if new!=old:
             raise WorkflowError('VISUAL_REVISION_SCOPE','Keep scene IDs, narration and claim references exactly')
-        check_schema(candidate,VISUAL_SCRIPT_SCHEMA)
-        validate_visuals(candidate)
+        if 'global_visuals' in original:
+            check_schema(candidate,VISUAL_SCRIPT_SCHEMA)
+            validate_visuals(candidate)
+        else:
+            check_schema(candidate,SCRIPT_SCHEMA)
         require_visual_readiness(candidate)
         research=store.read_json(store.project_path(root,base['bundle']['research.json']['path']))
         brief=payload.get('brief',project.get('brief',{}))

@@ -12,6 +12,17 @@ from src.shared.ai_config import normalize_brief
 from src.scene_design.design import DEFAULT_CONFIG
 
 FIELDS = ('topic', 'goal', 'audience', 'duration', 'expression', 'style', 'format', 'reference')
+RECOMMENDED_SHORTS_DURATION = '30–35 giây'
+DURATION_PRESETS = (
+    dict(value='30–35 giây', label='30–35 giây (Khuyến nghị Shorts 2D)'),
+    dict(value='30–45 giây', label='30–45 giây'),
+    dict(value='30–60 giây', label='30–60 giây'),
+)
+
+
+def duration_presets():
+    """Return available duration presets without modifying existing defaults."""
+    return [dict(item) for item in DURATION_PRESETS]
 
 
 def draft_values(values):
@@ -37,14 +48,14 @@ def default_values():
 def inputs(values):
     idea = draft_values(values)
     if not idea.get('topic'):
-        raise WorkflowError('INVALID_INPUT', 'Hãy nhập chủ đề / câu hỏi mở đầu.')
-    match = re.fullmatch(r'(\d+)\s*[-–—]\s*(\d+)\s*(?:giây|s)?', idea.get('duration', '30–60 giây'))
+        raise WorkflowError('INVALID_INPUT', 'Hãy nhập chủ đề video.')
+    match = re.fullmatch(r'(\d+)\s*[-–—]\s*(\d+)\s*(?:giây|s)?', idea.get('duration', '30–60 giây'), flags=re.I)
     if not match:
-        raise WorkflowError('INVALID_INPUT', 'Độ dài cần có dạng 30–60 giây.')
+        raise WorkflowError('INVALID_INPUT', 'Độ dài cần có dạng 30–35 giây hoặc 30–60 giây.')
     requirements = '\n'.join(text for text in (
         GOAL_MARKER + '\n' + idea['goal'] if idea.get('goal') else '',
         'Cách thể hiện: ' + idea['expression'] if idea.get('expression') else '',
-        'Cách hiện bằng Manim (2 dòng):\n' + idea['style'] if idea.get('style') else '',
+        'Cách hiện bằng Remotion (2 dòng):\n' + idea['style'] if idea.get('style') else '',
     ) if text)
     brief = normalize_brief(dict(min_seconds=int(match[1]), max_seconds=int(match[2]),
                                  **({'audience': idea['audience']} if idea.get('audience') else {}),
@@ -125,8 +136,8 @@ def _write_text(path, text):
 
 
 def edit_script(project_dir, version=None, scenes=None, *, scene_id=None, narration=None, visual_intent=None, expected_sha256=None):
-    from src.idea.content import markdown, check_schema, VISUAL_SCRIPT_SCHEMA
-    from src.idea.visuals import validate_visuals
+    from src.idea.content import markdown, check_schema, SCRIPT_SCHEMA, VISUAL_SCRIPT_SCHEMA
+    from src.idea.visuals import validate_visuals, require_visual_readiness
 
     if scenes is None:
         scenes = []
@@ -188,9 +199,12 @@ def edit_script(project_dir, version=None, scenes=None, *, scene_id=None, narrat
         if 'global_visuals' in script_data:
             check_schema(script_data, VISUAL_SCRIPT_SCHEMA)
             validate_visuals(script_data)
+        else:
+            check_schema(script_data, SCRIPT_SCHEMA)
+        require_visual_readiness(script_data)
 
         brief = project.get('brief') or payload.get('brief', {})
-        rate = brief.get('read_units_per_second') or payload.get('duration_estimate', {}).get('read_units_per_second') or 3.5
+        rate = brief.get('read_units_per_second') or payload.get('duration_estimate', {}).get('read_units_per_second') or 4.7
         all_narration = " ".join(s['narration'].strip() for s in current_scenes)
         units = len(all_narration.split())
         seconds = units / rate

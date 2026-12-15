@@ -62,7 +62,7 @@ class GenerationTests(WorkflowCase):
         for component in item['bundle'].values():
             self.assertEqual(store.digest(self.project / component['path']), component['sha256'])
         data = store.read_json(self.project / item['bundle']['script.json']['path'])
-        self.assertEqual(data['duration_estimate']['estimated_seconds'], 40)
+        self.assertEqual(data['duration_estimate']['estimated_seconds'], 140 / 4.7)
         self.assertEqual(len(self.router.requests), 4)
         self.assertIsNone(state['generation']['budget_used_usd'])
         self.assertFalse((self.project / 'designs').exists())
@@ -257,3 +257,47 @@ class GenerationTests(WorkflowCase):
         self.assertEqual(len(self.router.requests), calls)
         self.assertEqual(ledger.read_bytes(), ledger_before)
         self.assertEqual(self.snapshots(), before)
+
+
+class GuidelineRolloverTests(WorkflowCase):
+    def setUp(self):
+        super().setUp()
+        self.router = FakeCodex()
+        patch('src.idea.generation.CLIENT_FACTORY', return_value=self.router).start()
+        patch('src.idea.research.fetch_html', side_effect=fake_fetch).start()
+        self.addCleanup(patch.stopall)
+
+    def test_retry_after_guideline_or_prompt_change_creates_new_job(self):
+        from src.idea.guidelines import load_guidelines, guideline_digest
+        from src.idea.narration import PROMPT_VERSION
+        for change in ('guideline', 'prompt'):
+            with self.subTest(change=change):
+                self.project = self.project.parent / change
+                self.router.invalid_drafts = 3
+                create_project(self.project, 'Guideline rollover')
+                self.error('INVALID_MODEL_OUTPUT', run_workflow, self.project, ai=True)
+                old_state = get_status(self.project)
+                old_ledger = Path(old_state['generation']['path'])
+                old_files = {f: f.read_bytes() for f in old_ledger.parent.rglob('*') if f.is_file()}
+                calls_before = len(self.router.requests)
+                text, digest = load_guidelines()
+                self.router.invalid_drafts = 0
+                target = ('src.idea.generation.load_guidelines' if change == 'guideline'
+                          else 'src.idea.generation.PROMPT_VERSION')
+                replacement = ((text + '\nUpdated policy.', guideline_digest(text + '\nUpdated policy.'))
+                               if change == 'guideline' else PROMPT_VERSION + 1)
+                context = (patch(target, return_value=replacement) if change == 'guideline'
+                           else patch(target, replacement))
+                with context:
+                    state = run_workflow(self.project, ai=True)
+                    self.assertEqual(state['status'], 'awaiting_review')
+                    self.assertNotEqual(state['generation']['job_id'], old_state['generation']['job_id'])
+                    count = len(self.router.requests)
+                    self.assertGreater(count, calls_before)
+                    run_workflow(self.project, ai=True)
+                    self.assertEqual(len(self.router.requests), count)
+                project = store.read_json(self.project / 'project.json')
+                self.assertIn(old_state['generation']['job_id'],
+                              [item['job_id'] for item in project['generation_history']])
+                for path, content in old_files.items():
+                    self.assertEqual(path.read_bytes(), content)

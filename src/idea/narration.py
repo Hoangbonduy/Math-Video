@@ -5,12 +5,11 @@ import re
 
 from src.idea.content import (SCRIPT_SCHEMA, _object, _TEXT, align_evidence_spacing,
                               check_schema, validate_script, writing_messages, narration_budget)
-from src.idea.visuals import VISUAL_INSTRUCTIONS
 from src.idea.guidelines import (extract_goal_info, load_guidelines,
                                   guidelines_for_phase, user_idea_source)
 from src.shared._workflow_store import WorkflowError
 
-PROMPT_VERSION = 7
+PROMPT_VERSION = 11
 NARRATION_SCHEMA = _object(dict(title=_TEXT, main_idea=_TEXT,
                                claims=SCRIPT_SCHEMA['properties']['claims'], narration=_TEXT))
 CRITIQUE_RULES = tuple([f'rule_{index}' for index in range(1, 9)] +
@@ -28,6 +27,17 @@ def narration_messages(topic, brief, sources, *, previous=None, feedback=None, g
     messages[0]['content'] += (
         ' Bước hiện tại: chỉ viết narration thành MỘT đoạn lời đọc liên tục cùng title, main_idea và claims. '
         'Chưa chia scenes, chưa viết hướng dẫn hình ảnh vào narration. '
+        'Tập trung một hiện tượng, một câu hỏi chính và một kết quả có thể minh họa; giữ lời đọc súc tích '
+        '(hướng tới video 30–35 giây khi brief cho phép), cắt lời dẫn thừa và ý lặp trước khi nghĩ tới đọc nhanh, '
+        'đồng thời giữ các điều kiện cần thiết để kết luận đúng. '
+        'Bắt đầu ngay ở frame 0 bằng một lựa chọn đối lập, con số có căn cứ hoặc trải nghiệm quen thuộc; '
+        'tránh câu đệm mở đầu (như “Ủa, rõ ràng…”) hoặc thuật ngữ chuyên môn xuất hiện quá sớm. '
+        'Ở khoảng giây 5–8 (sau câu hỏi mở đầu), đưa vào một chi tiết phản trực giác hoặc điểm neo khiến người xem cân nhắc lại. '
+        'Chỉ giới thiệu nghiên cứu/mô hình đã xác minh từ sources (kèm tác giả, năm, nơi công bố) khi bắt đầu giải thích cơ chế, '
+        'không đưa tên công trình quá sớm ở hook; loại mọi khẳng định chưa xác minh khỏi lời đọc. '
+        'Phần kết quả trả lời trực tiếp câu hỏi mở đầu với điểm đối chiếu rõ ràng và điều kiện áp dụng cần thiết. '
+        'Nếu có Dòng 5, ưu tiên câu hỏi cuối gọn trả lời một từ ở ~3 giây cuối và nối vòng lặp tự nhiên về câu mở đầu '
+        '(vẫn giữ đúng nguyên tắc không tự thêm khi thiếu Dòng 5 hoặc Dòng 6). '
         'Giữ dữ kiện chi tiết cần hiện trên hình trong claims có bằng chứng để bước sau sử dụng. '
         'Áp dụng điều 5 theo lời đọc thực tế: chuyển chữ số và phép tính thành lời khi xét độ dài câu. '
         'Không đếm một biểu thức viết gọn như một tiếng; không cắt câu máy móc làm mất ý hoặc liên kết. '
@@ -46,16 +56,20 @@ def critic_messages(topic, brief, draft, *, guidelines_text=None):
         'Pha 1 CHỈ chấm Phần A: rule_1 đến rule_8 và self_check_1 đến self_check_5, mỗi mã đúng một lần. '
         'Tuyệt đối KHÔNG chấm rule_9, visual_intent hoặc tự kiểm tra [Pha 2]; hình ảnh chưa được tạo. '
         'Mỗi mục phải có passed và reason cụ thể; chỉ all_passed=true khi mọi mục đều đạt. '
-        'Đánh giá thứ tự các dòng có nội dung, lặp ý, cầu nối, văn nói tự nhiên, không tả hình, '
+        'Đánh giá tính tập trung (một hiện tượng, một câu hỏi chính, một kết quả minh họa; súc tích theo narration_budget và hướng tới 30–35 giây khi phù hợp, cắt lặp/lời đệm nhưng giữ điều kiện cần), '
+        'thứ tự các dòng có nội dung, câu mở đầu đi thẳng từ frame 0 bằng lựa chọn đối lập/con số có căn cứ/trải nghiệm quen thuộc (không câu đệm kéo dài hay thuật ngữ sớm), '
+        'chi tiết phản trực giác ở khoảng giây 5–8 sau câu hỏi mở đầu, cầu nối tự nhiên, văn nói, không tả hình. '
+        'Kiểm tra nghiên cứu hoặc mô hình đã xác minh (tác giả, năm, nơi công bố) chỉ đưa vào lúc giải thích cơ chế (không quá sớm ở hook) và không có khẳng định chưa xác minh trong lời đọc. '
         'Với rule_5, xét độ dài theo lời đọc thực tế sau khi chuyển chữ số và phép tính thành lời; '
         'áp dụng mức thường gặp và tối đa ghi trong GUIDELINE, chấp nhận câu ngắn đủ ý, không cắt câu máy móc. '
         'Với rule_6, xét tác dụng nối ý, tạo nhịp, nhấn mạnh hoặc chuẩn bị bước tiếp theo. '
         'Không dùng danh sách cụm từ cấm; không đánh trượt câu dẫn chỉ vì chưa thêm kiến thức. '
         'Chỉ tránh câu dẫn sáo rỗng, lặp lại hoặc không phục vụ mạch kể. '
-        'payoff trả lời hook và dữ kiện đúng ý tưởng. Không giới hạn số dài hay bắt buộc mốc Việt Nam. '
-        'Dòng 5 và 6 tùy chọn độc lập. Có dòng 5 thì dùng câu hỏi đã cho hoặc viết câu hỏi nếu chưa có; '
-        'không đọc đáp án. Giữ phần tiếp nối đã cho sau câu hỏi trong dòng 5, ví dụ lời nhắc bình luận; '
-        'không ép câu hỏi đứng sát dòng 6. Có dòng 6 thì giữ nguyên toàn bộ câu chốt, kể cả nhiều câu, ở cuối. '
+        'kết quả (dòng 4) trả lời rõ câu hỏi mở đầu (dòng 1) với kết luận đối chiếu kèm điều kiện áp dụng (nếu có) và dữ kiện đúng ý tưởng. Không giới hạn số dài hay bắt buộc mốc Việt Nam. '
+        'Dòng 5 và 6 tùy chọn độc lập. Có dòng 5 thì giữ đúng ý hỏi và dữ kiện, được diễn đạt lại câu hỏi; '
+        'ưu tiên câu hỏi gọn trả lời một từ trong ~3 giây cuối và nối vòng lặp tự nhiên về câu mở đầu khi phù hợp với dòng 5; '
+        'không đọc đáp án. Giữ ý phần tiếp nối đã cho, được thêm câu nối hoặc lời mời bình luận tự nhiên; '
+        'không ép câu hỏi đứng sát dòng 6. Có dòng 6 thì giữ đầy đủ thông điệp câu chốt ở cuối; được biên tập từ ngữ và dấu câu. Không yêu cầu phần kết khớp nguyên văn ý tưởng. Kiểm tra không bỏ ý, đổi dữ kiện, tiết lộ đáp án hoặc thêm nội dung sau câu chốt. '
         'Không có dòng nào thì không tự thêm phần đó. Câu hỏi không có giới hạn số tiếng riêng. '
         'Các mốc toán học người dùng cung cấp trong các dòng ý tưởng là dữ kiện gốc hợp lệ; '
         'giữ đúng mốc dòng 3 và dòng 5, không báo thiếu nguồn báo chí cho mốc hoặc câu hỏi tương tác. '
@@ -70,20 +84,31 @@ def critic_messages(topic, brief, draft, *, guidelines_text=None):
 
 
 def editing_messages(topic, brief, sources, draft, *, previous=None, feedback=None, guidelines_text=None):
-    messages = writing_messages(topic, brief, sources, previous=previous, feedback=feedback,
+    # Phase 2 only slices the approved narration and writes concise conceptual visual_intent;
+    # claims are immutable, so avoid resending full web source bodies to save tokens.
+    messages = writing_messages(topic, brief, [], previous=previous, feedback=feedback,
                                 guidelines_text=guidelines_text)
     messages[0]['content'] += (
-        ' Bước hiện tại: bạn là biên tập viên chia cảnh và ánh xạ hình ảnh. '
-        'narration_draft đã được Critic phê duyệt: TUYỆT ĐỐI không viết lại, thêm, bớt, sửa chữ, '
-        'dấu câu hoặc khoảng trắng. Chỉ cắt ở ranh giới câu thành s1, s2, …, sN theo đúng thứ tự. '
-        'Cảnh thường 1–2 câu; nếu có dòng 5 hoặc 6, cảnh cuối chứa trọn phần kết tương ứng, không giới hạn số câu. '
+        ' Bước hiện tại: bạn là biên tập viên chia cảnh từ narration_draft đã được Critic phê duyệt. '
+        'TUYỆT ĐỐI không viết lại, thêm, bớt, sửa chữ, dấu câu hoặc khoảng trắng của lời đọc. '
+        'Chỉ cắt ở ranh giới câu thành s1, s2, …, sN theo đúng thứ tự. '
+        'Chia cảnh theo một ý trực quan liền mạch, thường 2–4 câu; không ép tối đa 2 câu hoặc tách riêng câu ngắn khi vẫn cùng ý hình ảnh. Nếu có dòng 5 hoặc 6, cảnh cuối chứa trọn phần kết tương ứng. '
         'Ghép scene.narration bằng một dấu cách phải khớp từng ký tự với narration_draft.narration. '
         'Giữ nguyên title, main_idea, claims và bằng chứng. '
-        'Mô tả hình ảnh, số và chuyển động phù hợp trong visual_intent; cho phép số chi tiết trong lời đọc theo ý tưởng. '
-        'Nếu có câu hỏi cuối, visual_intent cảnh cuối phải chứa nguyên văn câu hỏi; '
-        'không hiển thị đáp án. Chỉ khi có dòng 6, hình vẫn chuyển động khi đọc toàn bộ câu chốt. Trả kịch bản theo schema được cung cấp, có global_visuals, không trả narration_draft.')
+        'Mỗi cảnh viết visual_intent ngắn gọn (1–2 câu hoặc súc tích theo nhịp trực quan) nêu ý đồ trực quan chính ở mức khái niệm để người xem hiểu lời đọc: '
+        '(1) cảnh s1 thiết lập tình huống/nhân vật/vật thể đầy đủ ngay từ frame 0 kèm gợi ý cụm tiêu đề ngắn trên màn hình (3–7 từ, không lặp nguyên văn phụ đề); '
+        '(2) cảnh giải thích cơ chế mô tả mô phỏng nhân–quả trên cùng hệ quy chiếu (tránh gắn số liệu chính xác giả tạo khi minh họa định tính), và nếu có trích dẫn nghiên cứu đã xác minh thì ghi rõ thời điểm hiện thẻ nguồn (tác giả, năm, nguồn) trong khoảng 2–3 giây; '
+        '(3) cảnh kết quả đặt hai kết quả cạnh nhau để nổi bật khác biệt quyết định và điều kiện áp dụng (nếu có); '
+        '(4) cảnh cuối nêu điểm neo hình ảnh đưa bố cục quay về gần bố cục mở đầu để nối vòng lặp. '
+        'KHÔNG bịa tọa độ, kích thước pixel, global_visuals, timeline từng giây hay code Remotion — '
+        'bước Thiết kế cảnh sẽ tự quyết định bố cục, chuyển động và ẩn dụ so sánh thực tế trên canvas 900×1600. '
+        'Nếu có dòng 5 (câu hỏi cuối), visual_intent cảnh cuối phải ghi rõ hiện nguyên văn câu hỏi và không hiển thị đáp án. '
+        'Nếu có dòng 6 (câu chốt), visual_intent cảnh cuối phải ghi rõ hình ảnh vẫn chuyển động trong lúc đọc câu chốt. '
+        'Nếu không có dòng 5 hoặc dòng 6, không tự thêm phần tương ứng vào cảnh cuối. '
+        'Trả kịch bản theo schema được cung cấp, không trả narration_draft.')
     context = json.loads(messages[1]['content'])
-    messages[0]['content'] += '\n' + VISUAL_INSTRUCTIONS
+    context.pop('sources', None)
+    context.pop('user_idea_source', None)
     context['narration_draft'] = draft
     messages[1]['content'] = json.dumps(context, ensure_ascii=False)
     return messages
@@ -95,37 +120,37 @@ def _sentences(text):
 
 
 def _ending(narration_text, goal):
-    """Find the question before user-supplied follow-up and optional closing blocks."""
+    """Locate the actual final question; meaning and closing order belong to Critic."""
     sentences = _sentences(narration_text)
-    closing = _sentences(goal['closing_text']) if goal['has_line6'] else []
-    closing_matches = bool(closing) and sentences[-len(closing):] == closing
-    before_closing = sentences[:-len(closing)] if closing_matches else sentences
-    followup = _sentences(goal.get('question_followup', ''))
-    if followup and before_closing[-len(followup):] == followup:
-        before_closing = before_closing[:-len(followup)]
-    question = before_closing[-1] if goal['has_line5'] and before_closing else ''
-    return sentences, closing_matches, before_closing, question
+    question_index = next((i for i in range(len(sentences) - 1, -1, -1)
+                           if sentences[i].endswith('?') and (i > 0 or len(sentences) == 1)), None)
+    question = sentences[question_index] if question_index is not None else ''
+    body = sentences[:question_index + 1] if question_index is not None else sentences
+    return sentences, False, body, question
 
 
 def check_continuous_narration_rules(narration_text, brief):
     issues = []
     goal = extract_goal_info(brief)
-    sentences, closing_matches, body, question = _ending(narration_text, goal)
-    if goal['has_line6'] and not closing_matches:
-        issues.append('Câu chốt phải giữ nguyên toàn bộ Dòng 6 và nằm cuối lời đọc')
+    sentences, _, body, question = _ending(narration_text, goal)
+    # Compare meaning, closing completeness and ending order in Critic rule_8.
+    # Exact source-text matching rejects valid paraphrases and punctuation edits.
     if goal['has_line5']:
-        if not question.endswith('?') or (goal['final_question'] and question != goal['final_question']):
-            issues.append('Phần kết phải có câu hỏi Dòng 5 (hoặc câu hỏi theo nội dung nếu chưa có); sau câu hỏi chỉ giữ phần tiếp nối đã cho ở Dòng 5, rồi toàn bộ Dòng 6 nếu có')
-        # The question's operands may equal the answer; do not treat them as a reveal.
-        tail = ' '.join(body[-2:-1])
-        for answer in goal['forbidden_spoken_answers']:
-            if re.search(r'(?<!\w)' + re.escape(answer) + r'(?!\w)', tail, re.I):
+        if not question:
+            issues.append('Có Dòng 5 nhưng thiếu câu hỏi cuối')
+        else:
+            tail = ' '.join(body[-2:-1])
+            for answer in goal['forbidden_spoken_answers']:
+                if re.search(r'(?<!\w)' + re.escape(answer) + r'(?!\w)', tail, re.I):
+                    issues.append('Không đọc đáp án của câu hỏi cuối trong lời đọc')
+            after_question = ' '.join(sentences[len(body):])
+            if re.search(r'đáp án\s*(?:là|:)|kết quả\s*(?:là|:)', after_question, re.I):
                 issues.append('Không đọc đáp án của câu hỏi cuối trong lời đọc')
-    elif body and body[-1].endswith('?'):
-        issues.append('Không có Dòng 5; không tự thêm câu hỏi cuối')
-    # Sentence length depends on the spoken expansion of numbers and expressions.
-    # Rules 5 and 6 are reviewed semantically by Critic against the loaded guideline;
-    # whitespace counts and phrase blacklists cannot determine these checks.
+    else:
+        closing = _sentences(goal['closing_text']) if goal['has_line6'] else []
+        before_closing = sentences[:-len(closing)] if closing and sentences[-len(closing):] == closing else sentences
+        if before_closing and before_closing[-1].endswith('?'):
+            issues.append('Không có Dòng 5; không tự thêm câu hỏi cuối')
     return issues
 
 
@@ -178,9 +203,8 @@ def validate_editorial(script, approved_narration=None, brief=None):
         sid = scene['scene_id']
         if sid != f's{index}':
             issues.append('ID cảnh phải liên tiếp theo thứ tự s1, s2, …, sN')
-        ending_scene = index == len(scenes) and (goal['has_line5'] or goal['has_line6'])
-        if not sentences or (not ending_scene and len(sentences) > 2):
-            issues.append(f'{sid}: mỗi cảnh thường chỉ có 1–2 câu')
+        if not sentences:
+            issues.append(f'{sid}: cảnh cần có lời đọc hoàn chỉnh')
         for sentence in sentences:
             key = ' '.join(re.findall(r'\w+', sentence.casefold()))
             if key in seen:
@@ -202,9 +226,8 @@ def validate_editorial(script, approved_narration=None, brief=None):
             if not re.search(r'không\s+(?:được\s+)?(?:hiện|hiển thị|đưa|tiết lộ|cho thấy)\s+(?:ra\s+)?đáp án|ẩn đáp án', visual, re.I):
                 issues.append('Quy tắc 9: visual_intent cảnh cuối phải ghi rõ không hiển thị đáp án')
         if goal['has_line6']:
-            closing = _sentences(goal['closing_text'])
-            if last_sentences[-len(closing):] != closing:
-                issues.append('Toàn bộ câu chốt Dòng 6 phải nằm trong cảnh cuối')
+            # Closing wording may differ from the idea; Critic approves its meaning.
+            # Scene slicing still preserves every character of approved narration.
             if not _closing_motion(visual):
                 issues.append('Quy tắc 9: visual_intent cảnh cuối phải mô tả hình tiếp tục chuyển động trong lúc đọc câu chốt')
     if issues:

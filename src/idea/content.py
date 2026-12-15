@@ -204,13 +204,18 @@ def writing_messages(topic, brief, sources, *, previous=None, feedback=None, gui
                    feedback=feedback,
                    narration_budget=narration_budget(brief))
     return [dict(role="system", content=(
-        "Bạn viết kịch bản YouTube Shorts toán học tiếng Việt cho kênh Axiora, hình ảnh bằng Manim.\n"
+        "Bạn viết kịch bản YouTube Shorts toán học tiếng Việt cho kênh Axiora, hình ảnh bằng Remotion.\n"
         "Tuân thủ GUIDELINE đang áp dụng:\n\n" + guidelines_text + "\n\n"
         "RÀNG BUỘC KỸ THUẬT:\n"
+        "Tập trung đúng một hiện tượng, một câu hỏi chính và một kết quả có thể minh họa; "
+        "mở đầu ngay ở frame 0 bằng lựa chọn đối lập, con số có căn cứ hoặc trải nghiệm quen thuộc (tránh câu đệm mở đầu hay thuật ngữ quá sớm), "
+        "có chi tiết phản trực giác giữ chân ở giây 5–8 và trả lời rõ câu hỏi mở đầu kèm điều kiện áp dụng cần thiết. "
         "Tổng số tiếng lời đọc, tính cả câu chốt, phải nằm trong narration_budget, đếm theo khoảng trắng. "
-        "Giữ lời đọc phù hợp narration_budget; thời gian còn lại dành cho nhịp nghỉ và hình ảnh Manim. "
-        "Không bôi chữ để lời đọc kéo đủ min_seconds hoặc max_seconds. "
-        "Chỉ phát biểu khoa học nền tảng lấy từ tài liệu mới bắt buộc claims với quote nguyên văn từ sources. "
+        "Giữ lời đọc phù hợp narration_budget (hướng tới 30–35 giây khi brief cho phép); thời gian còn lại dành cho nhịp nghỉ và hình ảnh Remotion. "
+        "Không bôi chữ để lời đọc kéo đủ min_seconds hoặc max_seconds; cắt lời dẫn thừa và ý lặp trước khi nghĩ tới đọc nhanh. "
+        "Chỉ phát biểu khoa học nền tảng lấy từ tài liệu đã xác minh trong sources mới bắt buộc claims với quote nguyên văn từ sources; "
+        "đưa mô hình/nghiên cứu đã xác minh (tác giả, năm, nơi công bố) vào đúng lúc giải thích cơ chế, không đưa quá sớm ở hook. "
+        "Loại mọi khẳng định chưa xác minh khỏi lời đọc; nếu có điểm cần rà soát thêm trong ghi chú nháp hoặc mô tả phát biểu, đánh dấu rõ [CẦN KIỂM CHỨNG]. "
         "Các con số/mốc toán học do người dùng cung cấp trong các dòng Ý tưởng là dữ kiện gốc hợp lệ: "
         "giữ đúng các mốc ở dòng 3 và dòng 5, không xóa bỏ hoặc báo thiếu nguồn báo chí. "
         "Câu hỏi tương tác không cần trích dẫn nguồn. Nếu đưa dữ kiện toán học người dùng vào claims, "
@@ -220,6 +225,81 @@ def writing_messages(topic, brief, sources, *, previous=None, feedback=None, gui
         "Dùng feedback để sửa nội dung trong phạm vi GUIDELINE. "
         "Trả JSON đúng schema yêu cầu, không Markdown.")),
         dict(role="user", content=json.dumps(context, ensure_ascii=False))]
+
+
+def _source_url(source):
+    return (source.get('final_url') or source.get('url') or '').strip() if isinstance(source, dict) else ''
+
+
+def _is_verified_source(source):
+    url = _source_url(source)
+    return (isinstance(source, dict)
+            and source.get('status', 'success') == 'success'
+            and bool(re.match(r'^https?://\S+', url, re.I)))
+
+
+def _verification_notes(script, sources, verified_sources):
+    """Build deterministic citation status and [CẦN KIỂM CHỨNG] flags for exported markdown."""
+    verified_map = {src['source_id']: src for src in verified_sources if src.get('source_id')}
+    verified_lines, unverified_notes = [], []
+    uses_user_idea = False
+    for claim in script.get('claims', []):
+        cid = claim.get('claim_id', '?')
+        statement = claim.get('statement', '')
+        if 'cần kiểm chứng' in statement.casefold():
+            unverified_notes.append(f"{cid}: Phát biểu có ghi chú cần kiểm chứng ({statement}).")
+        refs = claim.get('evidence', [])
+        if not refs:
+            unverified_notes.append(f"{cid}: Chưa có bằng chứng nguồn đi kèm.")
+        for ref in refs:
+            rsid = ref.get('source_id', '')
+            quote = ref.get('quote', '')
+            if 'cần kiểm chứng' in quote.casefold():
+                unverified_notes.append(f"{cid} ({rsid or 'trống'}): Trích dẫn đang được đánh dấu cần kiểm chứng.")
+            if rsid == 'user_idea':
+                uses_user_idea = True
+            elif rsid in verified_map:
+                src = verified_map[rsid]
+                url = _source_url(src)
+                title = (src.get('title') or '').strip() or rsid
+                verified_lines.append(
+                    f"- Đã xác minh ({cid} → {rsid}): {title} — {url} "
+                    "(thẻ trích dẫn trên màn hình hiện tác giả, năm, nguồn trong 2–3 giây; giữ URL đầy đủ trong mô tả video)."
+                )
+            else:
+                unverified_notes.append(f"{cid} tham chiếu nguồn chưa xác minh ({rsid or 'trống'}).")
+    verified_ids = {id(src) for src in verified_sources}
+    for src in sources or []:
+        if id(src) not in verified_ids:
+            sid = (src.get('source_id') or _source_url(src) or 'nguồn') if isinstance(src, dict) else str(src)
+            unverified_notes.append(f"Nguồn {sid} chưa đạt trạng thái xác minh HTML hợp lệ.")
+    for label, text in [('tiêu đề', script.get('title', '')), ('ý chính', script.get('main_idea', ''))]:
+        if 'cần kiểm chứng' in str(text).casefold():
+            unverified_notes.append(f"Phần {label} còn đánh dấu cần kiểm chứng.")
+    for scene in script.get('scenes', []):
+        sid = scene.get('scene_id', '?')
+        for field_name, field_val in [('lời đọc', scene.get('narration', '')), ('hình ảnh', scene.get('visual_intent', ''))]:
+            if 'cần kiểm chứng' in str(field_val).casefold():
+                unverified_notes.append(f"Cảnh {sid} ({field_name}) còn đánh dấu cần kiểm chứng.")
+    if not verified_sources and not unverified_notes:
+        unverified_notes.append("Chưa có nguồn khoa học bên ngoài được xác minh; các khẳng định ngoài dữ kiện người dùng cần kiểm chứng trước khi đưa vào lời đọc.")
+    lines = ["", "## Kiểm chứng & ghi chú nguồn", ""]
+    if verified_lines:
+        lines.extend(dict.fromkeys(verified_lines))
+    elif verified_sources:
+        for src in verified_sources:
+            sid = src.get('source_id', 'source')
+            title = (src.get('title') or '').strip() or sid
+            lines.append(f"- Đã xác minh ({sid}): {title} — {_source_url(src)}")
+    if uses_user_idea:
+        lines.append("- Dữ kiện từ Ý tưởng kịch bản (user_idea): Giữ đúng mốc toán học người dùng cung cấp.")
+    if unverified_notes:
+        for note in dict.fromkeys(unverified_notes):
+            lines.append(f"- [CẦN KIỂM CHỨNG] {note}")
+        lines.append("- [CẦN KIỂM CHỨNG] Loại bỏ khẳng định chưa có căn cứ khỏi lời đọc cuối cùng cho tới khi bổ sung nguồn xác minh.")
+    else:
+        lines.append("- Trạng thái kiểm chứng: Đã xác minh — các trích dẫn khoa học đều gắn nguồn truy xuất hợp lệ với URL đầy đủ sẵn sàng cho phần mô tả video.")
+    return lines
 
 
 def markdown(script, sources, duration):
@@ -237,13 +317,24 @@ def markdown(script, sources, duration):
         lines += [f"### {scene['scene_id']}", "", scene["narration"], "",
                   f"Hình ảnh:\n\n{scene_markdown(scene['visual_intent'])}", "", f"Phát biểu nguồn: {', '.join(scene['claim_refs'])}", ""]
     lines += ["## Nguồn đã truy xuất", ""]
-    for source in sources:
-        lines.append(f"- {source['source_id']}: {source['title']} — {source['final_url']}")
+    verified_sources = [source for source in (sources or []) if _is_verified_source(source)]
+    for source in sources or []:
+        sid = source.get('source_id', 'source')
+        url = _source_url(source)
+        title = (source.get('title') or '').strip() or url or sid
+        lines.append(f"- {sid}: {title} — {url}")
     if any(ref['source_id'] == 'user_idea' for claim in script['claims'] for ref in claim['evidence']):
         lines.append('- user_idea: Dữ kiện toán học do người dùng cung cấp trong Ý tưởng kịch bản.')
+    if verified_sources:
+        lines += ["", "### Nguồn cho phần mô tả video", ""]
+        for source in verified_sources:
+            url = _source_url(source)
+            title = (source.get('title') or '').strip()
+            lines.append(f"- {title}: {url}" if title and title != url else f"- {url}")
     lines += ["", "## Đối chiếu phát biểu và nguồn", ""]
     for claim in script["claims"]:
         lines.append(f"- {claim['claim_id']}: {claim['statement']}")
         for ref in claim["evidence"]:
             lines.append(f"  - {ref['source_id']}: {ref['quote']}")
+    lines.extend(_verification_notes(script, sources, verified_sources))
     return "\n".join(lines) + "\n"

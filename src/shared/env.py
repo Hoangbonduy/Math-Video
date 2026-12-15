@@ -14,7 +14,7 @@ ENV_PATH = PROJECT_ROOT / ".env"
 
 def load_local_env():
     """Load supported settings, preserving each explicit environment value."""
-    names = {"FPT_API_KEY", "MANIM_PYTHON", "AI_BACKEND", "CODEX_MODEL", "CODEX_COMMAND", "CODEX_TIMEOUT_SECONDS", "SCENE_TRIAL_REPAIRS"}
+    names = {"FPT_API_KEY", "REMOTION_NODE", "AI_BACKEND", "CODEX_MODEL", "CODEX_COMMAND", "CODEX_TIMEOUT_SECONDS", "SCENE_TRIAL_REPAIRS"}
     if names.issubset(os.environ):
         return
     try:

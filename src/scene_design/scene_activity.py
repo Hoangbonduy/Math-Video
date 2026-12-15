@@ -8,7 +8,7 @@ from src.shared.ai_utils import redact
 
 PHASES = {'planning_visuals':'Đang lập kế hoạch hình ảnh và chuyển động',
     'reading_references':'Đang chọn recipe và kiểm tra API',
-    'writing_code':'Đang viết mã Manim theo kế hoạch',
+    'writing_code':'Đang viết mã Remotion theo kế hoạch',
     'repairing_code':'Đang sửa mã theo phản hồi kiểm tra',
     'rendering_draft':'Đang render và thu dữ liệu bố cục',
     'evaluating_frames':'Đang đối chiếu ảnh render với tiêu chí',
@@ -117,7 +117,7 @@ def snapshot(root,scene_id,job_id):
             report=store.read_json(metadata) if re.fullmatch(r'v[0-9]+',str(version)) and metadata.is_file() else {}
             status=report.get('status') or data.get('status','')
             if status=='running' and (work/'result.json').exists():status='failed'
-            local_events.append(dict(kind='tool',phase=work.name,name='Render Manim / Cairo',
+            local_events.append(dict(kind='tool',phase=work.name,name='Render Remotion / Chromium',
                 status=status,detail=str(data.get('code_path') or (data.get('reference') or {}).get('code_path') or '')))
     return redact(dict(job_id=job_id,scene_id=scene_id,status=job.get('status'),
         progress=job.get('progress'),summary=PHASES.get(job.get('progress'),'Đang xử lý tác vụ tạo cảnh'),

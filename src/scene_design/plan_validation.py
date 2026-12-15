@@ -32,7 +32,11 @@ def validate(plan,context):
     objects={o['id'] for o in plan['objects']}
     for group in plan['groups']:
         if not set(group['members'])<=objects:data.fail('Unknown group member')
+    previous_start = -1
     for beat in plan['beats']:
+        if beat['start'] < previous_start:
+            data.fail('Beat milestones must be in chronological order')
+        previous_start = beat['start']
         if not 0<=beat['start']<beat['end']<=plan['duration']+1e-6:
             data.fail('Beat time is outside the scene')
     parts=' '.join(b['narration_excerpt'] for b in plan['beats'])

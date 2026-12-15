@@ -60,7 +60,8 @@ def structure(value,schema,path='design'):
     elif kind in ('number','integer'):
         if type(value) not in ((int,) if kind=='integer' else (int,float)) or not math.isfinite(value):fail(path+': expected finite '+kind)
     elif kind=='string':
-        if not isinstance(value,str) or len(value)>8000:fail(path+': expected bounded string')
+        limit=32000 if path=='remotion_code.source' else schema.get('maxLength',8000)
+        if not isinstance(value,str) or len(value)>limit:fail(path+': expected bounded string')
     elif kind=='boolean':
         if type(value)is not bool:fail(path+': expected boolean')
     if 'enum' in schema and value not in schema['enum']:fail(path+': unsupported value '+repr(value))

@@ -98,11 +98,11 @@ class ReviewServer(ThreadingHTTPServer):
     def continue_scenes(self, scene_id=None, retry_uncertain=None, attempt_id=None, *, evidence_frame_budget=None):
         state=wf.get_status(self.root)
         stage=state['stage']
+        sequence=stage=='scene_design' and scene_id is None and not attempt_id and evidence_frame_budget is None
         if stage in ('scene_design','scene_clip'):
-            if not state['scene_ids'] or (scene_id is not None and scene_id != state['scene_ids'][0]):
-                raise WorkflowError('FIRST_SCENE_ONLY','Bản v2 hiện chỉ chạy cảnh đầu tiên.')
-            scene_id=state['scene_ids'][0]
-        sequence=False
+            if not state['scene_ids'] or (scene_id is not None and scene_id not in state['scene_ids']):
+                raise WorkflowError('SCENE_NOT_FOUND', 'Scene not found in this project.')
+            scene_id=scene_id or state['scene_ids'][0]
         key='workflow' if sequence or not scene_id else 'generate:'+scene_id
         self.enqueue(key,lambda:wf.run_workflow(
             self.root,ai=True,scene_id=scene_id,retry_uncertain=retry_uncertain,
@@ -177,11 +177,13 @@ class Handler(BaseHTTPRequestHandler):
             state['script_visual_readiness']=project_visual_readiness(self.server.root,state)
             from src.scene_design.scene_replay import available
             state['saved_design_scenes']=available(self.server.root)
+            from src.preview.video_export import status as export_status
+            state['video_export']=export_status(self.server.root)
             state['continuous_preview']={}
             state['music']={}
             with self.server.jobs_lock: tasks=dict(self.server.jobs)
             from src.shared.ai_config import get_model
-            self.send_json(200,dict(project=state,token=self.server.token,tasks=tasks,api_version=API_VERSION,codex_auth=self.server.codex_auth.snapshot(),ai_provider=dict(backend=state['ai_backend'],model=get_model()),capabilities=['script_history','new_generation','manim_design','continuous_preview','scene_design_v2','codex_auth','ai_provider','scene_pause'])); return
+            self.send_json(200,dict(project=state,token=self.server.token,tasks=tasks,api_version=API_VERSION,codex_auth=self.server.codex_auth.snapshot(),ai_provider=dict(backend=state['ai_backend'],model=get_model()),capabilities=['script_history','new_generation','remotion_design','continuous_preview','scene_design_v2','codex_auth','ai_provider','scene_pause'])); return
         if url.path=='/api/script-history':
             from src.script_history.service import history, detail
             try:
@@ -191,13 +193,18 @@ class Handler(BaseHTTPRequestHandler):
             except WorkflowError as exc:
                 self.send_json(404 if exc.code=='SCRIPT_NOT_FOUND' else 409,dict(error=str(exc)))
             return
-        if url.path=='/api/manim-runtime':
-            from src.scene_design.manim_runtime import info
+        if url.path=='/api/remotion-runtime':
+            from src.scene_design.remotion_runtime import info
             try: self.send_json(200,info())
             except WorkflowError as exc: self.send_json(200,dict(available=False,error=str(exc)))
             return
         if url.path=='/api/context':
             self.send_json(200,self._context()); return
+        if url.path=='/music-media':
+            from src.preview.music import resolve
+            try: target=resolve(parse_qs(url.query).get('id',[''])[0])
+            except WorkflowError as exc: self.send_json(403,dict(error=str(exc))); return
+            self._file(target); return
         if url.path=='/media':
             path=parse_qs(url.query).get('path',[''])[0]
             try: target=self._media(path)
@@ -238,8 +245,10 @@ class Handler(BaseHTTPRequestHandler):
                     render=config.get('render',{}))
     def _media(self,path):
         target=store.project_path(self.server.root,path)
-        if target.suffix.lower() not in ('.png','.jpg','.jpeg','.mp4','.md','.wav','.mp3','.srt','.json','.py','.log'): raise WorkflowError('MEDIA_DENIED','Not review media')
+        if target.suffix.lower() not in ('.png','.jpg','.jpeg','.mp4','.md','.wav','.mp3','.srt','.json','.py','.tsx','.log'): raise WorkflowError('MEDIA_DENIED','Not review media')
         state=wf.get_status(self.server.root); allowed=set()
+        from src.preview.video_export import media_files as export_media_files
+        allowed.update(export_media_files(self.server.root))
         artifacts=list(state['artifacts'])
         artifacts.extend(state.get('design_previews',{}).values())
         from src.scene_design.scene_drafts import media_files
@@ -306,17 +315,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200,result); return
             if self.server.codex_auth.busy and self.path!='/api/idea-draft':
                 raise WorkflowError('CODEX_AUTH_BUSY','Hoàn tất hoặc hủy đăng nhập Codex trước khi chạy tác vụ.')
-            allowed={'/api/idea-draft','/api/script-edit','/api/start','/api/feedback','/api/approve','/api/continue','/api/script-delete','/api/design-preview','/api/render-saved','/api/pause-scene','/api/failed-scene-feedback'}
+            allowed={'/api/idea-draft','/api/script-edit','/api/start','/api/feedback','/api/approve','/api/continue','/api/script-delete','/api/design-preview','/api/render-saved','/api/pause-scene','/api/failed-scene-feedback','/api/export-video','/api/export-video-no-music','/api/export-voice-sample'}
             if self.path not in allowed or data.get('revision_id'):
                 raise WorkflowError('NOT_AVAILABLE','Chức năng này chưa được kết nối trong bản v2.')
             if self.path in ('/api/feedback','/api/approve') and data.get('stage') not in ('script','scene_design','scene_clip'):
                 raise WorkflowError('NOT_AVAILABLE','Chức năng này chưa được kết nối trong bản v2.')
             if self.path=='/api/feedback' and data.get('stage')=='scene_clip':
                 raise WorkflowError('NOT_AVAILABLE','Chỉnh sửa clip chưa được kết nối trong bản v2.')
-            state=wf.get_status(self.server.root)
+            # record_review validates scope, checksums and stage in its transaction.
+            # Approval needs no full status view before or after that transaction.
+            state=wf.get_status(self.server.root) if self.path!='/api/approve' else None
             sid=data.get('scene_id')
-            if sid is not None and (not state['scene_ids'] or sid != state['scene_ids'][0]):
-                raise WorkflowError('FIRST_SCENE_ONLY','Bản v2 hiện chỉ chạy cảnh đầu tiên.')
+            if state is not None and sid is not None and sid not in state['scene_ids']:
+                raise WorkflowError('SCENE_NOT_FOUND', 'Scene not found in this project.')
             if self.path=='/api/script-delete':
                 from src.script_history.service import delete
                 with self.server.jobs_lock:
@@ -334,7 +345,19 @@ class Handler(BaseHTTPRequestHandler):
                 rv.setdefault('web_actions',{})[request_id]=dict(digest=digest,done=False)
                 wf._save(root,p,rv)
             root=self.server.root; sid=data.get('scene_id'); version=data.get('version'); checksum=data.get('sha256')
-            if self.path=='/api/idea-draft':
+            if self.path in ('/api/export-video','/api/export-video-no-music','/api/export-voice-sample'):
+                from src.preview import video_export
+                rate=video_export._rate(data.get('rate',video_export.DEFAULT_RATE))
+                if self.path=='/api/export-video':
+                    from src.preview.music import selection
+                    music_track=data.get('music_track')
+                    selection(music_track)
+                    self.server.enqueue('export-video',lambda:video_export.generate(root,rate,music_track=music_track))
+                elif self.path=='/api/export-video-no-music':
+                    self.server.enqueue('export-video',lambda:video_export.generate_no_music(root,rate))
+                else:
+                    self.server.enqueue('export-voice-sample',lambda:video_export.sample(root,rate))
+            elif self.path=='/api/idea-draft':
                 from src.idea.service import save_draft
                 save_draft(root,data['idea'])
             elif self.path=='/api/script-edit':
@@ -396,8 +419,10 @@ class Handler(BaseHTTPRequestHandler):
                     r=rev.request_revision(root,sid,version,checksum,data.get('feedback'),time_seconds=data.get('time_seconds'),request_id=request_id)
                     self.server.enqueue(r['id'],lambda:rev.resume_revision(root,r['id']))
             elif self.path=='/api/approve':
-                result=record_review(root,data['stage'],version,'approve',scene_id=sid,read_seconds=data.get('read_seconds'),expected_sha256=checksum,expected_preview_sha256=data.get('preview_sha256'))
-                # Stop after script approval; the next section is interface-only.
+                result=record_review(root,data['stage'],version,'approve',scene_id=sid,read_seconds=data.get('read_seconds'),expected_sha256=checksum,expected_preview_sha256=data.get('preview_sha256'),include_state=False)
+                if data['stage']=='script':
+                    self.server.enqueue('workflow',lambda:wf.run_workflow(
+                        root,ai=True,auto_continue=True,scene_trial=self.server.scene_trial))
             elif self.path=='/api/scope':
                 rev.approve_scope(root,data['revision_id'],data['plan_sha256'],expected_round=data['round'])
                 self.server.enqueue(data['revision_id'],lambda:rev.resume_revision(root,data['revision_id']))

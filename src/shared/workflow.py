@@ -424,9 +424,9 @@ def run_workflow(project_dir, *, mock=False, ai=False, retry_uncertain=None, sce
             from src.preview.av_workflow import generate
             return generate(project_dir, scene_id=scene_id, retry_uncertain=retry_uncertain)
         if stage in SCENE_STAGES:
-            if not project['scene_ids'] or (scene_id is not None and scene_id != project['scene_ids'][0]) or auto_continue:
-                raise WorkflowError('FIRST_SCENE_ONLY', 'Bản v2 hiện chỉ chạy cảnh đầu tiên.')
-            scene_id=project['scene_ids'][0]
+            if not project['scene_ids'] or (scene_id is not None and scene_id not in project['scene_ids']):
+                raise WorkflowError('SCENE_NOT_FOUND', 'Scene not found in this project.')
+            scene_id=scene_id or project['scene_ids'][0]
             from src.scene_design.scene_revision import active, resume_revision
             with store.locked_project(project_dir) as root:
                 _, reviews = _load(root)

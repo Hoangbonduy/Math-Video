@@ -9,7 +9,7 @@ from src.shared import _workflow_store as store
 from src.shared._workflow_store import WorkflowError
 from src.shared.ai_client import SUBSCRIPTION_SOURCES, subscription_billing
 from src.shared.ai_config import get_backend, get_model, BUDGET_USD, MAX_REQUESTS, normalize_brief
-from src.idea.content import VISUAL_SCRIPT_SCHEMA, REVISION_SCHEMA, parse_object, validate_script, markdown, align_evidence_spacing
+from src.idea.content import SCRIPT_SCHEMA, REVISION_SCHEMA, parse_object, validate_script, markdown, align_evidence_spacing
 from src.shared.ai_utils import redact, response_text
 from src.idea.research import collect_sources
 from src.idea.narration import (PROMPT_VERSION, NARRATION_SCHEMA, narration_messages,
@@ -139,14 +139,14 @@ def _produce(session, topic, brief, previous=None, feedback=None):
                                 previous=previous_script, feedback=feedback, guidelines_text=guidelines_text)
 
     def validate(value):
-        script = align_evidence_spacing(value, research['sources'], schema=VISUAL_SCRIPT_SCHEMA)
+        script = align_evidence_spacing(value, research['sources'], schema=SCRIPT_SCHEMA)
         duration = validate_script(script, research['sources'], brief)
         if any(script[field] != draft[field] for field in ('title', 'main_idea', 'claims')):
             raise WorkflowError('INVALID_SCRIPT', 'Bước chia cảnh phải giữ nguyên title, main_idea và claims đã duyệt')
         validate_editorial(script, approved_narration=draft['narration'], brief=brief)
         return script, duration
 
-    script, duration = _validated_call(session, 'draft', messages, VISUAL_SCRIPT_SCHEMA, validate,
+    script, duration = _validated_call(session, 'draft', messages, SCRIPT_SCHEMA, validate,
                                      draft_repairs, repair_prefix='draft')
     research["claims"] = script["claims"]
     bundle = {
@@ -194,6 +194,20 @@ def run_ai(project_dir, *, retry_uncertain=None):
             version = workflow._next_version(project, "script", None)
             model = get_model()
             reference = project.get("generation")
+            _, current_guidelines_digest = load_guidelines()
+            if reference:
+                saved_job = store.read_json(store.project_path(root, reference["path"]))
+                outdated = (saved_job['input'].get('prompt_version') != PROMPT_VERSION or
+                            saved_job['input'].get('guidelines_sha256') != current_guidelines_digest)
+                if saved_job['version'] == version and outdated:
+                    # New inputs require a new ledger; never rewrite old responses,
+                    # snapshots, usage or uncertain-call records to make them current.
+                    history = project.setdefault('generation_history', [])
+                    if reference not in history:
+                        history.append(reference)
+                    project.pop('generation', None)
+                    workflow._save(root, project, reviews)
+                    reference = None
             if reference:
                 saved_job = store.read_json(store.project_path(root, reference["path"]))
                 switching_backend = subscription_billing() is not None and saved_job.get('pricing',{}).get('billing_source')!=subscription_billing()
@@ -208,15 +222,8 @@ def run_ai(project_dir, *, retry_uncertain=None):
             fingerprint = dict(project_id=project["project_id"], topic=project["topic"], brief=brief,
                                base_version=base["version"] if base else None,
                                base_sha256=base["sha256"] if base else None, feedback=feedback, model=model)
-            # An existing job keeps its fingerprint; _produce rejects outdated inputs.
-            if reference and saved_job['version'] == version and not switching_backend:
-                if 'prompt_version' in saved_job['input']:
-                    fingerprint['prompt_version'] = saved_job['input']['prompt_version']
-                if 'guidelines_sha256' in saved_job['input']:
-                    fingerprint['guidelines_sha256'] = saved_job['input']['guidelines_sha256']
-            else:
-                fingerprint['prompt_version'] = PROMPT_VERSION
-                _, fingerprint['guidelines_sha256'] = load_guidelines()
+            fingerprint['prompt_version'] = PROMPT_VERSION
+            fingerprint['guidelines_sha256'] = current_guidelines_digest
             if subscription_billing():fingerprint['ai_backend']=get_backend()
             job_id = "script_" + version + "_" + hashlib.sha256(_json_bytes(fingerprint)).hexdigest()[:16]
             relative = f"generation/{job_id}/job.json"

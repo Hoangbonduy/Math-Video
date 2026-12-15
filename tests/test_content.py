@@ -74,7 +74,7 @@ class ContentTests(unittest.TestCase):
         script = valid_script()
         duration = validate_script(script, self.sources(), normalize_brief())
         self.assertEqual(duration['whitespace_units'], 140)
-        self.assertEqual(duration['estimated_seconds'], 40)
+        self.assertEqual(duration['estimated_seconds'], 140 / 4.7)
         self.assertTrue(duration['estimate_only'])
         document = markdown(script, self.sources(), duration)
         self.assertIn('ƯỚC TÍNH', document)

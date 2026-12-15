@@ -106,7 +106,7 @@ def recover_rendered(root):
             if not record_path.exists() or not (work/'render_checks.json').exists():continue
             saved_render=store.read_json(record_path)
             render=saved_render if record_path.name=='code_render.json' else saved_render.get('relation_render',{})
-            if render.get('status')!='success':continue
+            if render.get('status')!='success' or render.get('reference',{}).get('renderer')!='remotion':continue
             try:
                 session=SimpleNamespace(job=job,save=lambda:store.atomic_write(path,job))
                 evidence_work=work
@@ -166,6 +166,8 @@ def _register_reviewable(root):
             for sid in revision.get('affected', [])}
     changed = False
     for sid, draft in drafts.items():
+        if draft.get('reference',{}).get('renderer')!='remotion':
+            continue
         if draft['status'] != 'failed' or sid not in project['scene_ids'] or sid in busy:
             continue
         inputs = draft['input']
@@ -209,7 +211,7 @@ def _register_reviewable(root):
             wf._submit(root, project, reviews, 'scene_design', inputs['version'], source, sid, None)
             artifact = wf._latest(project, 'scene_design', sid)
             artifact.update(origin='ai_scene', job_id=job['job_id'], recovered_draft=True, recovered_draft_sha256=draft['record_sha256'], bundle=bundle, **extra)
-            rendered = extra['manim_render']
+            rendered = extra['remotion_render']
             reference = dict(rendered, render_version=rendered['version'], scene_id=sid,
                              version=inputs['version'], design_sha256=artifact['sha256'])
             project.setdefault('design_previews', {})[sid+':'+inputs['version']] = reference

@@ -19,6 +19,32 @@ SEARCH_SCHEMA = dict(type='object', properties=dict(notes=dict(type='string'), s
     items=dict(type='object', properties={k:dict(type='string') for k in ('url','title','excerpt')}, required=['url','title','excerpt'], additionalProperties=False))), required=['notes','sources'], additionalProperties=False)
 
 
+def search_activity(events):
+    """Count query strings, not page opens, from completed CLI tool items."""
+    completed = {}
+    for event in events:
+        item = event.get('item', {})
+        if (event.get('type') == 'item.completed' and item.get('type') == 'web_search'
+                and item.get('status') not in ('failed', 'denied') and item.get('id')):
+            completed[item['id']] = item
+    query_count = 0
+    for item in completed.values():
+        action = item.get('action') or {}
+        if action.get('type') == 'search':
+            queries = action.get('queries')
+            if isinstance(queries, list):
+                query_count += sum(isinstance(q, str) and bool(q.strip()) for q in queries)
+            else:
+                query = action.get('query') or item.get('query')
+                query_count += int(isinstance(query, str) and bool(query.strip()))
+        elif not action:
+            # Older CLI versions expose only a query, without an action object.
+            query = item.get('query')
+            query_count += int(isinstance(query, str) and bool(query.strip()))
+    return dict(search_performed=query_count > 0, search_count=query_count,
+                web_call_count=len(completed))
+
+
 def clean_environment():
     env = os.environ.copy()
     for name in list(env):
@@ -163,15 +189,15 @@ class CodexClient:
         if not final.is_file() or not completed:
             raise WorkflowError('CODEX_RESULT_INCOMPLETE','Codex chưa có kết quả hoàn tất; đã giữ log.')
         value=store.read_json(final)
-        searches={x.get('item',{}).get('id') for x in events if x.get('type')=='item.completed' and x.get('item',{}).get('type')=='web_search' and x.get('item',{}).get('status') not in ('failed','denied')}
-        if payload.get('search') and not searches:raise WorkflowError('RESEARCH_UNVERIFIED','Codex chưa có bằng chứng đã dùng công cụ tìm kiếm; không dùng URL tự khai.')
+        activity = search_activity(events)
+        if payload.get('search') and not activity['search_performed']:raise WorkflowError('RESEARCH_UNVERIFIED','Codex chưa có bằng chứng đã dùng công cụ tìm kiếm; không dùng URL tự khai.')
         usages=[x.get('usage',{}) for x in events if x.get('type')=='turn.completed']
         def tokens(key):
             values=[u.get(key) for u in usages]
             return sum(values) if values and all(type(x)is int and x>=0 for x in values) else None
         usage=dict(prompt_tokens=tokens('input_tokens'),completion_tokens=tokens('output_tokens'),cached_input_tokens=tokens('cached_input_tokens'),cost=None,billing_source=BILLING)
         session=next((x.get('thread_id') for x in events if x.get('type')=='thread.started'),None)
-        codex=dict(session_id=session,billing_source=BILLING,search_performed=bool(searches),search_count=len(searches),image_count=len(images),trace_path=str(directory))
+        codex=dict(session_id=session,billing_source=BILLING,**activity,image_count=len(images),trace_path=str(directory))
         if payload.get('search'):codex['sources']=value.get('sources',[])
         content=json.dumps(value,ensure_ascii=False) if payload.get('schema') is not None else value['text']
         return dict(id=session or 'codex-'+uuid.uuid4().hex,model=self.model,usage=usage,codex=codex,

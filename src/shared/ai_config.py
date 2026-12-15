@@ -13,7 +13,7 @@ MAX_REQUESTS = 6
 MAX_OUTPUT_TOKENS = 4096
 TIMEOUT_SECONDS = 180
 DEFAULT_BRIEF = dict(language="vi", audience="Người xem phổ thông, không có kiến thức chuyên môn",
-                     min_seconds=30, max_seconds=60, read_units_per_second=3.5,
+                     min_seconds=30, max_seconds=60, read_units_per_second=4.7,
                      requirements="Một ý chính, một ví dụ trực quan, lời dẫn tự nhiên và liền mạch")
 
 
@@ -70,17 +70,24 @@ def normalize_brief(value=None):
     return brief
 
 
-def scene_trial_enabled():
+def _scene_generation_flag(key, default=False):
     import json
-    from pathlib import Path
     path = PROJECT_ROOT / 'settings' / 'scene_generation.json'
     try:
         value = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
     except (OSError, ValueError) as exc:
         raise WorkflowError('AI_CONFIG', 'Không đọc được settings/scene_generation.json') from exc
-    if not isinstance(value, dict) or type(value.get('trial_mode', False)) is not bool:
-        raise WorkflowError('AI_CONFIG', 'trial_mode phải là true hoặc false')
-    return value.get('trial_mode', False)
+    if not isinstance(value, dict) or type(value.get(key, default)) is not bool:
+        raise WorkflowError('AI_CONFIG', f'{key} phải là true hoặc false')
+    return value.get(key, default)
+
+
+def scene_trial_enabled():
+    return _scene_generation_flag('trial_mode', False)
+
+
+def scene_visual_review_enabled():
+    return _scene_generation_flag('visual_review', False)
 
 
 def set_backend(backend):

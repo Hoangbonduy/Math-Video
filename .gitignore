@@ -3,3 +3,11 @@ __pycache__/
 .pytest_cache/
 data/
 .env
+
+node_modules/
+remotion/.jobs/
+remotion/build/
+remotion/out/
+/.remotion/
+/tests/
+/remotion/

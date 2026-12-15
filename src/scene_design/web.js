@@ -1,10 +1,10 @@
 'use strict';
 
 const sceneActivityView = {open:false,jobId:null,data:null,error:null,pending:false,timer:null};
-const scenePhases = {planning_visuals:'Đang lập kế hoạch hình ảnh và chuyển động',reading_references:'Đang tra recipe và API phù hợp',draft_ready:'Bản nháp đã dựng · Chưa duyệt',planning_storyboard:'Đang lập storyboard',checking_relations:'Đang kiểm tra quan hệ và chuyển động',rendering_draft:'Đang render bản nháp',evaluating_frames:'AI đang xem khung hình và đối chiếu storyboard',repairing_meaning:'Đang sửa storyboard',repairing_relation:'Đang sửa quan hệ',repairing_layout:'Đang sửa bố cục',repairing_timing:'Đang sửa nhịp',quality_failed:'Chưa đạt sau các vòng sửa',checking_model:'Đang kiểm tra mô hình AI',planning_assets:'Đang chuẩn bị hình minh họa',designing_scene:'Đang thiết kế cảnh',repairing_design:'Đang sửa thiết kế',writing_code:'Đang viết mã Manim',repairing_code:'Đang sửa mã Manim',rendering_manim:'Đang render Manim',ready_for_review:'Render xong · Chờ duyệt'};
-function sceneJob(id) { return [...(state.scene_generation?.jobs || [])].reverse().find(j => j.scene_id === id && j.current !== false && (j.stage === state.stage || j.kind === 'manim_design_preview')); }
+const scenePhases = {planning_visuals:'Đang lập kế hoạch hình ảnh và chuyển động',reading_references:'Đang tra recipe và API phù hợp',draft_ready:'Bản nháp đã dựng · Chưa duyệt',planning_storyboard:'Đang lập storyboard',checking_relations:'Đang kiểm tra quan hệ và chuyển động',rendering_draft:'Đang render bản nháp',evaluating_frames:'AI đang xem khung hình và đối chiếu storyboard',repairing_meaning:'Đang sửa storyboard',repairing_relation:'Đang sửa quan hệ',repairing_layout:'Đang sửa bố cục',repairing_timing:'Đang sửa nhịp',quality_failed:'Chưa đạt sau các vòng sửa',checking_model:'Đang kiểm tra mô hình AI',planning_assets:'Đang chuẩn bị hình minh họa',designing_scene:'Đang thiết kế cảnh',repairing_design:'Đang sửa thiết kế',writing_code:'Đang viết mã Remotion',repairing_code:'Đang sửa mã Remotion',rendering_remotion:'Đang render Remotion',ready_for_review:'Render xong · Chờ duyệt'};
+function sceneJob(id) { return [...(state.scene_generation?.jobs || [])].reverse().find(j => j.scene_id === id && j.current !== false && (j.stage === state.stage || j.kind === 'remotion_design_preview')); }
 function sceneTask(id) {
-  const keys = sceneJob(id)?.kind === 'manim_design_preview' ? ['preview:'+id, 'generate:'+id] : ['generate:'+id, 'preview:'+id];
+  const keys = sceneJob(id)?.kind === 'remotion_design_preview' ? ['preview:'+id, 'generate:'+id] : ['generate:'+id, 'preview:'+id];
   const tasks = keys.map(key => workflowTasks[key]).filter(Boolean);
   const batch = workflowTasks.workflow;
   if (batch && ['queued','working','pausing'].includes(batch.state)) {
@@ -29,7 +29,7 @@ function sceneRepairLabel(job) {
   const round=job?.repair_round ?? 0;
   return round===0 ? 'Bản dựng đầu · Tự sửa tối đa '+limit+' lần' : 'Lượt sửa '+round+' / '+limit;
 }
-function scenePhase(job) { return scenePhases[job?.progress] || 'Đang chuẩn bị cảnh Manim'; }
+function scenePhase(job) { return scenePhases[job?.progress] || 'Đang chuẩn bị cảnh Remotion'; }
 function renderSceneProgress(artifact) {
   const panel=$('scene-progress'); panel.replaceChildren();
   panel.hidden=!['design','preview'].includes(currentPage) || !sid || !['scene_design','scene_clip'].includes(state.stage);
@@ -54,16 +54,16 @@ function renderSceneProgress(artifact) {
   const draft=state.scene_drafts?.[sid];
   const matchingDraft=draft && (!job?.job_id || draft.job_id===job.job_id) && (!job?.render_version || draft.reference?.version===job.render_version);
   const draftReview=matchingDraft ? draft.review : null;
-  const rendered=artifact?.manim_render || state.design_previews?.[sid+':'+latest(sid,'scene_design')?.version] || draft?.reference;
-  const ready=!paused && !running && !failed && rendered?.renderer==='manim';
+  const rendered=artifact?.remotion_render || state.design_previews?.[sid+':'+latest(sid,'scene_design')?.version] || draft?.reference;
+  const ready=!paused && !running && !failed && rendered?.renderer==='remotion';
   panel.className='scene-progress'+(failed?' error':'');
   panel.setAttribute('aria-busy',String(Boolean(running)));
   if(running){const spinner=el('span',undefined,panel,'spinner');spinner.setAttribute('aria-hidden','true');}
   const body=el('div',undefined,panel,'scene-progress-body');
-  el('strong',running ? task.state==='pausing'?'Đang tạm dừng…':task.state==='queued'?'Đang xếp hàng':scenePhase(job) : approved?'Đã duyệt':paused?'Đã tạm dừng · Chờ ghi chú duyệt':failed?(batchFailure?'Tác vụ dừng trước khi tạo cảnh':job?.render_status==='success'?'Đã render · Chưa đạt kiểm tra':rendered?(!matchingDraft && job?.status==='failed'?'Lượt mới bị lỗi · Đang giữ bản nháp trước':'Đã dựng bản nháp · Cần chỉnh sửa'):'Đã dừng · Chưa có bản nháp đạt kiểm tra'):ready?'Video Manim đã sẵn sàng':'Chưa chạy tạo cảnh Manim',body);
-  const engine = job?.kind==='saved_design_render' ? 'Thiết kế Codex đã lưu · Dựng tại máy' : (job?.kind === 'manim_design_preview' || job?.preview_engine === 'json') ? 'Preview từ thiết kế · Chạy tại máy' : 'AI: '+(job?.model || state.scene_generation?.model || 'Đang đọc cấu hình');
-  el('p','Cảnh '+String(state.scene_ids.indexOf(sid)+1).padStart(2,'0')+' · '+engine+' · Render: Manim / Cairo',body);
-  if(job?.design_pipeline===3)el('p','Kịch bản → kế hoạch → đọc tài liệu Manim → viết mã → render nháp → AI kiểm tra → bạn duyệt · '+sceneRepairLabel(job),body);
+  el('strong',running ? task.state==='pausing'?'Đang tạm dừng…':task.state==='queued'?'Đang xếp hàng':scenePhase(job) : approved?'Đã duyệt':paused?'Đã tạm dừng · Chờ ghi chú duyệt':failed?(batchFailure?'Tác vụ dừng trước khi tạo cảnh':job?.render_status==='success'?'Đã render · Chưa đạt kiểm tra':rendered?(!matchingDraft && job?.status==='failed'?'Lượt mới bị lỗi · Đang giữ bản nháp trước':'Đã dựng bản nháp · Cần chỉnh sửa'):'Đã dừng · Chưa có bản nháp đạt kiểm tra'):ready?'Video Remotion đã sẵn sàng':'Chưa chạy tạo cảnh Remotion',body);
+  const engine = job?.kind==='saved_design_render' ? 'Thiết kế Codex đã lưu · Dựng tại máy' : (job?.kind === 'remotion_design_preview' || job?.preview_engine === 'json') ? 'Preview từ thiết kế · Chạy tại máy' : 'AI: '+(job?.model || state.scene_generation?.model || 'Đang đọc cấu hình');
+  el('p','Cảnh '+String(state.scene_ids.indexOf(sid)+1).padStart(2,'0')+' · '+engine+' · Render: Remotion / Chromium',body);
+  if(job?.design_pipeline===3)el('p','Kịch bản → kế hoạch → đọc tài liệu Remotion → viết mã → render nháp → AI kiểm tra → bạn duyệt · '+sceneRepairLabel(job),body);
   if(job?.design_pipeline===2)el('p','Storyboard → thiết kế → render → đánh giá hình · '+sceneRepairLabel(job),body);
   renderSceneActivity(body,job);
   if(running){
@@ -92,12 +92,12 @@ function renderSceneProgress(artifact) {
     if(draft && !matchingDraft)el('p','Video và nhận xét của bản nháp trước thuộc lượt khác; các lỗi trên thuộc lượt tạo hiện tại.',body,'muted');
     const progressActions=el('div',undefined,body,'actions');
     if(artifact && ['pending','changes_requested'].includes(reviewFor(artifact)?.status)){
-      button(progressActions,artifact.stage==='scene_design'?'Duyệt thiết kế':'Duyệt bản dựng',()=>action('approve',{stage:artifact.stage,scene_id:sid,version:artifact.version,sha256:artifact.sha256,preview_sha256:state.design_previews?.[sid+':'+artifact.version]?.sha256 || artifact.manim_render?.sha256}),'primary');
+      button(progressActions,artifact.stage==='scene_design'?'Duyệt thiết kế':'Duyệt bản dựng',()=>action('approve',{stage:artifact.stage,scene_id:sid,version:artifact.version,sha256:artifact.sha256,preview_sha256:state.design_previews?.[sid+':'+artifact.version]?.sha256 || artifact.remotion_render?.sha256}),'primary');
     }
     button(progressActions,'Góp ý sửa thiết kế',focusFeedback,'text-button');
   }
   if(artifact && ['pending','changes_requested'].includes(reviewFor(artifact)?.status) && !$('controls').querySelector('.ctrl-approve-button')){
-    const btn = button($('controls'),artifact.stage==='scene_design'?'Duyệt thiết kế':'Duyệt bản dựng',()=>action('approve',{stage:artifact.stage,scene_id:sid,version:artifact.version,sha256:artifact.sha256,preview_sha256:state.design_previews?.[sid+':'+artifact.version]?.sha256 || artifact.manim_render?.sha256}),'primary ctrl-approve-button');
+    const btn = button($('controls'),artifact.stage==='scene_design'?'Duyệt thiết kế':'Duyệt bản dựng',()=>action('approve',{stage:artifact.stage,scene_id:sid,version:artifact.version,sha256:artifact.sha256,preview_sha256:state.design_previews?.[sid+':'+artifact.version]?.sha256 || artifact.remotion_render?.sha256}),'primary ctrl-approve-button');
     btn.disabled = workflowBusy;
   }
   else if(ready && draft?.review?.status==='not_run')el('p','Dựng từ thiết kế đã lưu · Chưa đánh giá lại bằng AI · Không gọi thêm Codex.',body);
@@ -114,6 +114,10 @@ function renderScenes() {
   $('scene-count').textContent = state.scene_ids.length;
   $('scenes').replaceChildren(); $('scene-strip').replaceChildren();
   $('scene-strip').hidden = currentPage !== 'preview';
+  if (currentPage === 'design' && state.stage === 'scene_design') {
+    const all = button($('scenes'), 'Tạo / tiếp tục tất cả cảnh', () => action('continue', {}));
+    all.disabled = workflowBusy;
+  }
   for (const [index, id] of state.scene_ids.entries()) {
     const artifact = latest(id, currentPage === 'preview' ? 'scene_clip' : 'scene_design');
     const review = reviewFor(artifact);
@@ -137,7 +141,7 @@ function showMedia(artifact, parent) {
   if (!artifact) return;
   const box = el('div', undefined, parent, 'candidate');
   el('h3', label(artifact.stage || 'scene_design') + ' · ' + artifact.version, box);
-  if (artifact.stage === 'scene_clip' || artifact.manim_render) { const video = el('video', undefined, box); video.controls = true; video.preload = 'metadata'; video.src = media(artifact.manim_render?.path || artifact.path); video.setAttribute('aria-label', 'Clip ' + artifact.version); }
+  if (artifact.stage === 'scene_clip' || artifact.remotion_render) { const video = el('video', undefined, box); video.controls = true; video.preload = 'metadata'; video.src = media(artifact.remotion_render?.path || artifact.path); video.setAttribute('aria-label', 'Clip ' + artifact.version); }
   else if (artifact.preview_path) { const image = el('img', undefined, box); image.src = media(artifact.preview_path); image.alt = 'Ảnh phác bố cục ' + artifact.scene_id + ' ' + artifact.version; }
   showDescription(artifact, box);
 }
@@ -159,11 +163,11 @@ function renderViewer(artifact) {
   const isFailedRun = sceneJob(sid)?.status === 'failed' || artifact?.quality_passed === false;
   const draft = (!artifact || (!approved && isFailedRun && state.scene_drafts?.[sid])) ? state.scene_drafts?.[sid] : null;
   const failedEvidence = !approved ? state.scene_render_evidence?.[sid] : null;
-  const reference = failedEvidence?.reference || draft?.reference || (artifact?.stage === 'scene_design' && (state.design_previews?.[sid + ':' + artifact.version] || artifact.manim_render));
-  const motion = reference?.renderer === 'manim' ? reference : null;
+  const reference = failedEvidence?.reference || draft?.reference || (artifact?.stage === 'scene_design' && (state.design_previews?.[sid + ':' + artifact.version] || artifact.remotion_render));
+  const motion = reference?.renderer === 'remotion' ? reference : null;
   const isClip = ['scene_clip','scene_av'].includes(artifact?.stage) || Boolean(motion);
   const playPath = motion?.path || artifact?.path;
-  el('span', approved ? 'Đã duyệt' : failedEvidence ? 'Video lỗi · Chưa đạt kiểm tra · Chưa duyệt' : draft ? (isFailedRun ? 'Bản nháp · Cần chỉnh sửa' : 'Bản nháp · Chưa duyệt') : motion ? 'Video thiết kế · Manim Cairo' : isClip ? label(artifact.stage) + ' · ' + artifact.version : artifact ? 'Thiết kế cũ · Chưa render Manim' : 'Chưa có video Manim', heading, 'viewer-kind');
+  el('span', approved ? 'Đã duyệt' : failedEvidence ? 'Video lỗi · Chưa đạt kiểm tra · Chưa duyệt' : draft ? (isFailedRun ? 'Bản nháp · Cần chỉnh sửa' : 'Bản nháp · Chưa duyệt') : motion ? 'Video thiết kế · Remotion Chromium' : isClip ? label(artifact.stage) + ' · ' + artifact.version : artifact ? 'Thiết kế cũ · Chưa render Remotion' : 'Chưa có video Remotion', heading, 'viewer-kind');
   if(failedEvidence)el('p','Đây là bằng chứng render chưa đạt kiểm tra, không phải bản được duyệt. '+(failedEvidence.vision_status==='not_run'?'Vision Reviewer chưa chạy.':''),viewer,'scene-error');
   const canvas = el('div', undefined, viewer, 'scene-canvas');
   canvas.classList.toggle('portrait', state.idea?.format === 'portrait');
@@ -175,11 +179,11 @@ function renderViewer(artifact) {
     const image = el('img', undefined, canvas); image.src = media(artifact.preview_path); image.alt = 'Phác thảo bố cục ' + shortTitle(sid) + ' · ' + artifact.version;
     image.onerror = () => { image.remove(); emptyViewer(canvas, 'Không tải được ảnh phác', 'Kiểm tra lại tệp ảnh của phiên bản này.'); };
   } else if (sceneTask(sid) && ['queued','working','pausing'].includes(sceneTask(sid).state)) {
-    emptyViewer(canvas, scenePhase(sceneJob(sid)), 'Video Manim sẽ xuất hiện tại đây sau khi render và kiểm tra thành công. Tiến trình đang được cập nhật mỗi 2 giây.');
+    emptyViewer(canvas, scenePhase(sceneJob(sid)), 'Video Remotion sẽ xuất hiện tại đây sau khi render và kiểm tra thành công. Tiến trình đang được cập nhật mỗi 2 giây.');
     canvas.setAttribute('aria-busy','true');
   } else if (sceneJob(sid)?.status === 'failed' || sceneTask(sid)?.state === 'failed') {
     emptyViewer(canvas, 'Tạo cảnh đã dừng do lỗi', 'Xem nguyên nhân ở bảng tiến trình phía trên rồi chọn tạo / tiếp tục để thử lại.');
-  } else emptyViewer(canvas, currentPage === 'preview' ? 'Cảnh này chưa có bản dựng' : 'Cảnh này chưa có thiết kế', currentPage === 'preview' ? 'Duyệt thiết kế cảnh, sau đó chọn “Tạo / tiếp tục cảnh bằng Manim” để dựng clip.' : 'Chọn “Tạo / tiếp tục cảnh bằng Manim” để lập thiết kế từ kịch bản đã duyệt; preview được dựng tại máy từ JSON thiết kế.');
+  } else emptyViewer(canvas, currentPage === 'preview' ? 'Cảnh này chưa có bản dựng' : 'Cảnh này chưa có thiết kế', currentPage === 'preview' ? 'Duyệt thiết kế cảnh, sau đó chọn “Tạo / tiếp tục cảnh bằng Remotion” để dựng clip.' : 'Chọn “Tạo / tiếp tục cảnh bằng Remotion” để lập thiết kế từ kịch bản đã duyệt; preview được dựng tại máy từ JSON thiết kế.');
   const design = designFor(sid, artifact?.stage === 'scene_design' ? artifact.version : latest(sid, 'scene_design')?.version);
   const narration = design.narration || sceneData(sid).narration;
   if (narration) el('p', narration, viewer, 'scene-caption');
@@ -280,7 +284,7 @@ function renderFeedback(artifact, artifacts) {
         const submitted = await action('feedback', {stage:artifact.stage, scene_id:sid, version:artifact.version, sha256:artifact.sha256, feedback:text.value, time_seconds:time?.value ? Number(time.value) : null});
         if (submitted) feedbackDrafts.delete(key);
       });
-      if (['pending', 'changes_requested'].includes(review?.status)) button(actions, artifact.stage === 'scene_design' ? 'Duyệt thiết kế' : 'Duyệt bản dựng', () => action('approve', {stage:artifact.stage, scene_id:sid, version:artifact.version, sha256:artifact.sha256,preview_sha256:state.design_previews?.[sid + ':' + artifact.version]?.sha256 || artifact.manim_render?.sha256}), 'primary');
+      if (['pending', 'changes_requested'].includes(review?.status)) button(actions, artifact.stage === 'scene_design' ? 'Duyệt thiết kế' : 'Duyệt bản dựng', () => action('approve', {stage:artifact.stage, scene_id:sid, version:artifact.version, sha256:artifact.sha256,preview_sha256:state.design_previews?.[sid + ':' + artifact.version]?.sha256 || artifact.remotion_render?.sha256}), 'primary');
       if (artifact.stage === 'scene_design' && review?.status === 'approved') button(actions, 'Đã duyệt', () => {}).disabled = true;
       el('small', state.ai_backend === 'codex' ? 'Góp ý dùng hạn mức Codex để tạo bản mới. Thiết kế thay đổi sẽ cần bạn duyệt trước khi dựng.' : 'Góp ý dùng ngân sách dự án để tạo bản mới. Thiết kế thay đổi sẽ cần bạn duyệt trước khi dựng.', parent, 'feedback-help');
     } else if (designLocked) {
@@ -404,8 +408,8 @@ function paintSceneActivity() {
   for(const [action,tool] of [
     ['Đọc kịch bản và phong cách để lập kế hoạch hình ảnh, chuyển động.','Agent lập kế hoạch'],
     ['Tra cách sử dụng các API cần cho cảnh.','Tra API / reference'],
-    ['Viết mã Manim từ kế hoạch và tài liệu đã đọc.','AI viết mã Manim'],
-    ['Render bản nháp; nếu lỗi thì gửi log về bước sửa mã.','Render Manim / Cairo'],
+    ['Viết mã Remotion từ kế hoạch và tài liệu đã đọc.','AI viết mã Remotion'],
+    ['Render bản nháp; nếu lỗi thì gửi log về bước sửa mã.','Render Remotion / Chromium'],
     ['Lấy ảnh từ video để đánh giá; sửa theo lỗi nếu còn lượt, rồi đưa kết quả để duyệt.','Trích frame bằng FFmpeg · Agent đánh giá hình ảnh']
   ]){const row=el('li',action,roadmap);el('small','Tool: '+tool,row);}
   if(data.plan?.length){

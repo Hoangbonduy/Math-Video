@@ -140,3 +140,104 @@ function renderContinuousPreview() {
     if (!previewAttempts.has(key)) { previewAttempts.add(key); queueMicrotask(() => action('preview-build',{with_audio:false})); }
   }
 }
+
+
+let exportRate = null;
+let exportMusicProject = null;
+let exportMusic = '';
+function renderExport() {
+  const parent = $('export-page');
+  const info = state.video_export;
+  const panel = el('section', undefined, parent, 'card revision-panel');
+  el('h2', 'Lời đọc · Microsoft Edge TTS', panel);
+  el('p', 'NamMinh · Giọng nam tiếng Việt', panel);
+  if (!info) { el('p', 'Khởi động lại máy chủ để cập nhật chức năng xuất video.', panel); return; }
+  const rate = field(panel, 'Tốc độ lời đọc', 'select', '', 'export-rate');
+  if (exportRate === null) exportRate = info.rate || info.default_rate;
+  for (const value of info.rates) {
+    const text = value === '+0%' ? 'Bình thường' : (value.startsWith('-') ? 'Chậm hơn ' : 'Nhanh hơn ') + value.slice(1);
+    const option = el('option', text, rate); option.value = value;
+  }
+  rate.value = exportRate; rate.onchange = () => { exportRate = rate.value; };
+  rate.disabled = workflowBusy;
+  const sample = button(panel, 'Nghe thử giọng NamMinh', () => action('export-voice-sample', {rate:exportRate}));
+  sample.disabled = workflowBusy;
+  if (info.sample) {
+    const audio = el('audio', undefined, panel); audio.controls = true; audio.preload = 'none';
+    audio.src = media(info.sample.audio_path); audio.setAttribute('aria-label', 'Nghe thử giọng NamMinh');
+  }
+  if (exportMusicProject !== state.project_id) {
+    exportMusicProject = state.project_id;
+    try { exportMusic = localStorage.getItem('export-music:' + state.project_id) ?? info.music?.track_id ?? ''; }
+    catch { exportMusic = info.music?.track_id || ''; }
+  }
+  const musicPanel = el('section', undefined, parent, 'card revision-panel');
+  el('h2', 'Nhạc nền', musicPanel);
+  const musicSelect = field(musicPanel, 'Chọn nhạc từ thư mục music', 'select', '', 'export-music');
+  const noMusic = el('option', 'Không dùng nhạc', musicSelect); noMusic.value = '';
+  for (const item of info.music_tracks || []) {
+    const option = el('option', item.title, musicSelect); option.value = item.id;
+  }
+  if (!(info.music_tracks || []).some(item => item.id === exportMusic)) exportMusic = '';
+  musicSelect.value = exportMusic; musicSelect.disabled = workflowBusy;
+  const musicAudio = el('audio', undefined, musicPanel); musicAudio.controls = true; musicAudio.preload = 'none';
+  musicAudio.setAttribute('aria-label', 'Nghe thử bài nhạc');
+  const updateMusic = () => {
+    musicAudio.hidden = !exportMusic;
+    if (exportMusic) musicAudio.src = '/music-media?id=' + encodeURIComponent(exportMusic);
+    else { musicAudio.removeAttribute('src'); musicAudio.load(); }
+  };
+  musicSelect.onchange = () => {
+    exportMusic = musicSelect.value;
+    try { localStorage.setItem('export-music:' + state.project_id, exportMusic); } catch {}
+    updateMusic();
+    if (info.path && exportMusic !== (info.music?.track_id || ''))
+      notice('Đã chọn nhạc. Bấm Xuất lại video để áp dụng vào MP4.');
+  }; updateMusic();
+  el('p', 'Âm lượng được cân bằng tự động: nhạc nhỏ hơn lời đọc và tự hạ khi có giọng nói. Nhạc được lặp và kết thúc cùng video.', musicPanel, 'muted');
+  if (!(info.music_tracks || []).length) el('p', 'Thêm tệp âm thanh vào thư mục music rồi tải lại trang để chọn.', musicPanel, 'feedback-help');
+  const job = workflowTasks['export-video'];
+  const sampleJob = workflowTasks['export-voice-sample'];
+  if (sampleJob?.state === 'failed') el('p', sampleJob.error, panel, 'preview-build-error');
+  const out = el('section', undefined, parent, 'card revision-panel');
+  el('h2', 'Xuất video MP4', out);
+  const resolution = info.target_resolution || [];
+  el('p', info.scene_count + ' cảnh · ' + (resolution.length ? resolution.join(' × ') : 'Full HD') + ' · Giọng NamMinh', out, 'muted');
+  el('p', 'Ghép các thiết kế đã duyệt theo thứ tự kịch bản. Lời đọc được tạo riêng cho từng cảnh; nhịp hình được điều chỉnh theo thời lượng lời đọc đã xử lý.', out);
+  if (!info.ready) el('p', 'Cần duyệt đủ thiết kế trước khi xuất: ' + (info.missing || []).join(', '), out, 'feedback-help');
+  const running = info.status === 'working' || (job && ['working', 'queued'].includes(job.state));
+  const exportActions = el('div', undefined, out, 'actions');
+  const exportButton = button(exportActions, info.path ? 'Xuất lại video với nhạc và phụ đề' : 'Tạo tiếng và xuất video', () => action('export-video', {rate:rate.value,music_track:musicSelect.value || null}), 'primary');
+  exportButton.disabled = !info.ready || workflowBusy || running;
+  const noMusicButton = button(exportActions, info.no_music?.path ? 'Xuất lại bản không nhạc (TikTok)' : 'Thêm bản không có nhạc (TikTok)', () => action('export-video-no-music', {rate: rate.value}));
+  noMusicButton.disabled = !info.ready || workflowBusy || running;
+  if (running) el('p', info.progress || 'Đang chuẩn bị xuất…', out, 'preview-build-status');
+  if (job?.state === 'failed') el('p', job.error || info.error, out, 'preview-build-error');
+  else if (info.status === 'failed') el('p', info.error, out, 'preview-build-error');
+  el('p', 'Phụ đề gắn trực tiếp ở dưới hình; từ đang đọc sáng màu vàng theo giọng nói.', out, 'muted');
+  if (info.path) {
+    el('p', info.music ? 'Nhạc trong bản xuất: ' + info.music.title : 'Bản xuất đang xem chưa có nhạc nền.', out, 'muted');
+    if (exportMusic !== (info.music?.track_id || '')) el('p', 'Bài đã chọn chưa được áp dụng vào bản xuất này. Bấm Xuất lại video.', out, 'feedback-help');
+    if (info.stale) el('p', 'Bản xuất này dùng thiết kế cũ. Hãy xuất lại để lấy phiên bản hiện tại.', out, 'feedback-help');
+    const video = el('video', undefined, out, 'continuous-video');
+    video.controls = true; video.preload = 'metadata'; video.src = media(info.path);
+    video.setAttribute('aria-label', 'Video đã xuất với giọng NamMinh');
+    const links = el('div', undefined, out, 'actions');
+    downloadLink(links, 'Tải video MP4', info.path);
+    downloadLink(links, 'Thông tin bản xuất', info.manifest_path);
+    el('p', clock(info.duration) + ' · ' + info.voice + ' · ' + info.rate + (info.music ? ' · Nhạc: ' + info.music.title : ''), out, 'muted');
+  }
+  if (info.no_music?.path) {
+    el('h3', 'Bản không có nhạc (TikTok)', out);
+    el('p', 'Giữ giọng đọc NamMinh và phụ đề, không nhạc nền để ghép nhạc trên TikTok.', out, 'muted');
+    if (info.no_music.stale) el('p', 'Bản không có nhạc này dùng thiết kế cũ. Hãy xuất lại để lấy phiên bản hiện tại.', out, 'feedback-help');
+    const video = el('video', undefined, out, 'continuous-video');
+    video.controls = true; video.preload = 'metadata'; video.src = media(info.no_music.path);
+    video.setAttribute('aria-label', 'Video không có nhạc nền với giọng NamMinh');
+    const links = el('div', undefined, out, 'actions');
+    downloadLink(links, 'Tải bản không nhạc (TikTok)', info.no_music.path);
+    downloadLink(links, 'Thông tin bản không nhạc', info.no_music.manifest_path);
+    el('p', clock(info.no_music.duration) + ' · ' + info.no_music.voice + ' · ' + info.no_music.rate + ' · Không nhạc nền', out, 'muted');
+  }
+  el('p', 'Edge TTS cần kết nối Internet. Các đoạn tiếng đã tạo được lưu để dùng lại khi xuất tiếp.', out, 'preview-help');
+}

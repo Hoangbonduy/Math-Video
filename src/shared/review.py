@@ -6,7 +6,7 @@ from src.shared import workflow
 from src.shared._workflow_store import WorkflowError
 
 
-def record_review(project_dir, stage, version, decision, *, scene_id=None, feedback=None, read_seconds=None, expected_sha256=None, expected_preview_sha256=None):
+def record_review(project_dir, stage, version, decision, *, scene_id=None, feedback=None, read_seconds=None, expected_sha256=None, expected_preview_sha256=None, include_state=True):
     if decision not in ("approve", "request_changes"):
         raise WorkflowError("INVALID_DECISION", "decision must be approve or request_changes")
     if feedback is not None and not isinstance(feedback, str):
@@ -15,6 +15,11 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
     feedback = feedback or None
     if decision == "request_changes" and not feedback:
         raise WorkflowError("FEEDBACK_REQUIRED", "request_changes requires nonempty feedback")
+    def result(root, project, reviews):
+        if include_state:
+            return workflow._view(root, project, reviews)
+        return dict(ok=True, stage=project['stage'], revision=project['revision'])
+
     workflow._identifier(version, "version")
     with store.locked_project(project_dir) as root:
         project, reviews = workflow._load(root)
@@ -35,13 +40,13 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
                 from src.scene_design.scene_pipeline import verify_quality
                 verify_quality(root,artifact)
             ref=project.get("design_previews",{}).get(scene_id+":"+version)
-            if artifact.get("render_engine")=="manim" and (not ref or ref.get("renderer")!="manim"):
-                raise WorkflowError("STALE_REVIEW","Render the Manim design before review")
-            if ref and ref.get("renderer")=="manim":
+            if artifact.get("render_engine")=="remotion" and (not ref or ref.get("renderer")!="remotion"):
+                raise WorkflowError("STALE_REVIEW","Render the Remotion design before review")
+            if ref and ref.get("renderer")=="remotion":
                 from src.scene_design.design_preview import _verify as verify_preview
                 verify_preview(root,ref)
                 if ref["design_sha256"]!=artifact["sha256"]:
-                    raise WorkflowError("STALE_REVIEW","Manim preview does not match this design")
+                    raise WorkflowError("STALE_REVIEW","Remotion preview does not match this design")
                 if decision=="approve": request["preview_sha256"]=ref["sha256"]
         if stage == "scene_design" and expected_preview_sha256:
             ref = project.get("design_previews", {}).get(scene_id+":"+version)
@@ -72,7 +77,7 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
                         artifact['approval_binding'] = workflow._approval_snapshot(artifact, request)
                         workflow._save(root, project, reviews)
                     workflow._verify_script_approval(artifact, request)
-                return workflow._view(root, project, reviews)
+                return result(root, project, reviews)
             if stage == project["stage"] and workflow._latest(project, stage, scene_id) == artifact:
                 if request["decision"] == "request_changes" and decision == "request_changes":
                     request.update(feedback=feedback, decided_at=workflow._now())
@@ -82,7 +87,7 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
                         feedback=feedback, decided_at=request["decided_at"]
                     ))
                     workflow._save(root, project, reviews)
-                    return workflow._view(root, project, reviews)
+                    return result(root, project, reviews)
                 if request["decision"] == "request_changes" and decision == "approve":
                     pass
                 elif stage == "scene_design" and request["decision"] == "approve" and decision == "request_changes":
@@ -132,4 +137,4 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
             if stage == "scene_clip":
                 manifest(root, project, reviews)
         workflow._save(root, project, reviews, publish_final=final)
-        return workflow._view(root, project, reviews)
+        return result(root, project, reviews)

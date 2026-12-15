@@ -75,7 +75,7 @@ def extract_goal_info(brief):
     if GOAL_MARKER not in requirements:
         return parse_idea_goal('')
     goal = requirements.split(GOAL_MARKER, 1)[1]
-    goal = re.split(r'\n(?:Cách thể hiện:|Cách hiện bằng Manim)', goal, maxsplit=1)[0]
+    goal = re.split(r'\n(?:Cách thể hiện:|Cách hiện bằng (?:Manim|Remotion))', goal, maxsplit=1)[0]
     return parse_idea_goal(goal)
 
 

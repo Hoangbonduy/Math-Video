@@ -1,13 +1,14 @@
 'use strict';
 let state, context = {}, token, sid, selection, userHistory = false, revisionSeen = -1;
-let currentPage = ['idea', 'design', 'history'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'idea';
+let currentPage = ['idea', 'design', 'export', 'history'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'idea';
 let editorTab = 'narration', refreshing = false, taskSignature = ''; 
 let ideaDraft, ideaBusy = false, workflowBusy = false, apiCompatible = false;
-let manimRuntime, workflowTasks = {};
+let remotionRuntime, workflowTasks = {};
 let aiProvider = null, providerPending = false;
 let codexAuth = null, codexAuthPending = false, codexLoginMethod = 'device', codexAuthSignature = '';
 let previewMode = null, previewPlayback = null, subtitlesVisible = true, sceneReviewOpen = false;
 const previewAttempts = new Set();
+const pendingApprovals = new Set();
 let scriptExpanded = false, scriptHistory = {items:[]}, selectedScriptVersion = null, historyQuery = '';
 const scriptDetails = new Map(), loadingScripts = new Set();
 let deletingScript = null;
@@ -58,7 +59,10 @@ function formatText() {
 }
 async function action(route, data) {
   if (!apiCompatible) { notice(SERVER_UPDATE_MESSAGE, true); return false; }
-  notice('Đang lưu yêu cầu…');
+  const approvalKey = route === 'approve' ? [data.stage, data.scene_id || '', data.version].join(':') : null;
+  if (approvalKey && pendingApprovals.has(approvalKey)) return false;
+  if (approvalKey) pendingApprovals.add(approvalKey);
+  notice(approvalKey ? 'Đang kiểm tra phiên bản và lưu duyệt…' : 'Đang lưu yêu cầu…');
   try {
     const response = await fetch('/api/' + route, {method:'POST', headers:{'Content-Type':'application/json', 'X-Review-Token':token}, body:JSON.stringify({...data, request_id:crypto.randomUUID()})});
     const result = await response.json();
@@ -68,6 +72,7 @@ async function action(route, data) {
     await refresh();
     return true;
   } catch (error) { notice(error.message, true); return false; }
+  finally { if (approvalKey) pendingApprovals.delete(approvalKey); }
 }
 function navigate(page) {
   if (location.hash !== '#' + page) location.hash = page;
@@ -75,10 +80,10 @@ function navigate(page) {
 }
 window.addEventListener('hashchange', () => {
   const page = location.hash.slice(1);
-  currentPage = ['idea', 'design', 'history'].includes(page) ? page : 'idea';
+  currentPage = ['idea', 'design', 'export', 'history'].includes(page) ? page : 'idea';
   if (state) render();
 });
-function chooseScene(id) { if (id !== state.scene_ids[0]) { notice('Bản v2 hiện chỉ hỗ trợ cảnh đầu tiên.', true); return; } sid = id; selection = null; userHistory = false; render(); }
+function chooseScene(id) { sid = id; selection = null; userHistory = false; render(); }
 function badge(parent, status) { return el('span', label(status || 'Chưa tạo'), parent, 'badge ' + (status || '')); }
 function renderShell() {
   const title = context.script?.title || state.topic;
@@ -104,10 +109,10 @@ function renderShell() {
     if (step.dataset.page === currentPage) step.setAttribute('aria-current', 'page');
     else step.removeAttribute('aria-current');
   }
-  const pageLabels = {idea:'Ý tưởng', design:'Thiết kế cảnh', preview:'Bản xem trước', history:'Lịch sử kịch bản'};
+  const pageLabels = {idea:'Ý tưởng', design:'Thiết kế cảnh', preview:'Bản xem trước', export:'Xuất video', history:'Lịch sử kịch bản'};
   $('breadcrumb').textContent = currentPage === 'idea' ? 'Bắt đầu từ câu hỏi' : title + ' / ' + pageLabels[currentPage];
-  $('page-title').textContent = {idea:'Bạn muốn giải thích điều gì?', design:'Thiết kế cảnh bằng Manim', preview:'Kiểm tra trước khi xuất', history:'Lịch sử kịch bản'}[currentPage];
-  $('page-number').textContent = {idea:'01 / 03', design:'02 / 03', preview:'03 / 03', history:'Lịch sử trên máy'}[currentPage];
+  $('page-title').textContent = {idea:'Bạn muốn giải thích điều gì?', design:'Thiết kế cảnh bằng Remotion', preview:'Kiểm tra trước khi xuất', export:'Xuất video với giọng NamMinh', history:'Lịch sử kịch bản'}[currentPage];
+  $('page-number').textContent = {idea:'01 / 03', design:'02 / 03', preview:'03 / 03', export:'03 / 03', history:'Lịch sử trên máy'}[currentPage];
   $('footer-status').textContent = 'Dự án · ' + title;
   $('page-actions').replaceChildren();
   if (currentPage === 'history') {
@@ -122,12 +127,13 @@ function renderShell() {
 
   }
   $('idea-page').hidden = currentPage !== 'idea';
-  $('scene-page').hidden = ['idea','history'].includes(currentPage);
+  $('scene-page').hidden = ['idea','history','export'].includes(currentPage);
+  $('export-page').hidden = currentPage !== 'export';
   $('script-history-page').hidden = currentPage !== 'history';
-  $('manim-status').hidden = currentPage !== 'design';
-  if (manimRuntime) {
-    $('manim-status').textContent = manimRuntime.available ? 'Môi trường sẵn sàng · Manim ' + manimRuntime.version + ' · Cairo · ' + (context.render?.resolution?.join(' × ') || '') + ' · ' + (context.render?.fps || '') + ' FPS · ' + manimRuntime.python + ' · Chỉ cảnh đầu tiên' : manimRuntime.error;
-    $('manim-status').classList.toggle('error', !manimRuntime.available);
+  $('remotion-status').hidden = currentPage !== 'design';
+  if (remotionRuntime) {
+    $('remotion-status').textContent = remotionRuntime.available ? 'Môi trường sẵn sàng · Remotion ' + remotionRuntime.version + ' · Chromium · ' + (context.render?.resolution?.join(' × ') || '') + ' · ' + (context.render?.fps || '') + ' FPS · ' + remotionRuntime.node + ' · Tạo từng cảnh được chọn' : remotionRuntime.error;
+    $('remotion-status').classList.toggle('error', !remotionRuntime.available);
   }
   $('scene-page').classList.toggle('preview-page', currentPage === 'preview');
   $('scene-page').classList.toggle('show-scene-review', sceneReviewOpen);
@@ -226,9 +232,10 @@ function render() {
   if ($('idea-form')) captureIdea();
   renderShell();
   renderCodexAccount();
-  for (const id of ['idea-page','script-history-page','controls','scene-progress','viewer','editor','feedback','revisions','voice-panel','final-review','continuous-preview']) $(id).replaceChildren();
+  for (const id of ['idea-page','script-history-page','controls','scene-progress','viewer','editor','feedback','revisions','export-page','voice-panel','final-review','continuous-preview']) $(id).replaceChildren();
   if (currentPage === 'idea') { renderIdea(); return; }
   if (currentPage === 'history') { renderScriptHistory(); return; }
+  if (currentPage === 'export') { renderExport(); return; }
   if (state.stage === 'script') {
     if (currentPage === 'preview') { renderMusic(); renderContinuousPreview(); return; }
     $('scenes').replaceChildren(); $('scene-strip').replaceChildren(); $('scene-count').textContent = '0';
@@ -254,7 +261,7 @@ function render() {
     chooser.value = selection || ''; chooser.onchange = () => { selection = chooser.value; userHistory = true; render(); };
   }
   if (['scene_design','scene_clip'].includes(state.stage)) {
-    button($('controls'),'Tạo cảnh này',()=>action('continue',{scene_id:sid,new_attempt:true}),'text-button').disabled=workflowBusy || manimRuntime?.available===false || state.script_visual_readiness?.ready===false;
+    button($('controls'),'Tạo cảnh này',()=>action('continue',{scene_id:sid,new_attempt:true}),'text-button').disabled=workflowBusy || remotionRuntime?.available===false || state.script_visual_readiness?.ready===false;
   }
   if(state.scene_generation?.codex_usage_limited){el('p','Lượt Codex mới nhất báo hết hạn mức. Đổi tài khoản Codex để tạo cảnh mới.',$('controls'),'feedback-help');button($('controls'),'Đổi tài khoản Codex',openCodexAccount);}
   const draft=state.scene_drafts?.[sid];
@@ -264,10 +271,10 @@ function render() {
     downloadLink($('controls'),'Xem log render',draft.reference.log_path);
   }
   if (artifact?.stage === 'scene_design') {
-    const rendered = state.design_previews?.[sid + ':' + artifact.version] || artifact.manim_render;
-    if (rendered?.renderer !== 'manim') button($('controls'), 'Dựng preview từ thiết kế', () => action('design-preview',{scene_id:sid,version:artifact.version,sha256:artifact.sha256}), 'primary').disabled = workflowBusy || manimRuntime?.available === false;
+    const rendered = state.design_previews?.[sid + ':' + artifact.version] || artifact.remotion_render;
+    if (rendered?.renderer !== 'remotion') button($('controls'), 'Dựng preview từ thiết kế', () => action('design-preview',{scene_id:sid,version:artifact.version,sha256:artifact.sha256}), 'primary').disabled = workflowBusy || remotionRuntime?.available === false;
     else {
-      downloadLink($('controls'), 'Tải mã Manim .py', rendered.code_path);
+      downloadLink($('controls'), 'Tải mã Remotion .tsx', rendered.code_path);
       downloadLink($('controls'), 'Tải video cảnh', rendered.path);
       downloadLink($('controls'), 'Xem log render', rendered.log_path);
     }
@@ -291,8 +298,8 @@ async function refresh() {
     const response = await fetch('/api/state');
     if (!response.ok) throw Error('Không đọc được trạng thái dự án.');
     const data = await response.json(); token = data.token;
-    const compatibilityChanged = apiCompatible !== ((data.api_version === 1 && data.capabilities?.includes('script_history') && data.capabilities?.includes('new_generation') && data.capabilities?.includes('manim_design')));
-    apiCompatible = (data.api_version === 1 && data.capabilities?.includes('script_history') && data.capabilities?.includes('new_generation') && data.capabilities?.includes('manim_design'));
+    const compatibilityChanged = apiCompatible !== ((data.api_version === 1 && data.capabilities?.includes('script_history') && data.capabilities?.includes('new_generation') && data.capabilities?.includes('remotion_design')));
+    apiCompatible = (data.api_version === 1 && data.capabilities?.includes('script_history') && data.capabilities?.includes('new_generation') && data.capabilities?.includes('remotion_design'));
     if (state && state.project_id !== data.project.project_id) {
       previewMode = null; previewPlayback = null; musicDraft = null; sceneReviewOpen = false; previewAttempts.clear();
       ideaDraft = undefined; scriptExpanded = false; scriptHistory = {items:[]}; selectedScriptVersion = null; scriptDetails.clear(); feedbackDrafts.clear(); selection = null; userHistory = false; sid = undefined;
@@ -316,16 +323,16 @@ async function refresh() {
     else if (tasks.some(t => t.error)) notice('Tác vụ đã dừng. Xem lỗi và chi tiết kiểm tra tại cảnh tương ứng.', true);
     else if (wasBusy) notice(state.stage === 'script' ? 'Kịch bản đã sẵn sàng. Hãy đọc, góp ý hoặc duyệt.' : 'Đã xử lý xong. Bạn có thể xem và duyệt nội dung mới.');
     else if (compatibilityChanged) notice('');
-    const nextSignature=JSON.stringify([data.tasks,state.scene_generation?.jobs?.map(job => [job.job_id,job.status,job.progress])]);
+    const nextSignature=JSON.stringify([data.tasks,state.video_export,state.scene_generation?.jobs?.map(job => [job.job_id,job.status,job.progress])]);
     const tasksChanged=taskSignature !== nextSignature;taskSignature=nextSignature;
     if (currentPage === 'design' || currentPage === 'preview') renderSceneProgress();
     if (revisionSeen !== state.revision || tasksChanged || compatibilityChanged || authChanged) {
       const [extra, historyResponse] = await Promise.all([fetch('/api/context'), apiCompatible ? fetch('/api/script-history') : Promise.resolve(null)]);
       if (!extra.ok) throw Error('Không đọc được nội dung cảnh.');
       context = await extra.json();
-      if (apiCompatible && !manimRuntime) {
-        const runtimeResponse = await fetch('/api/manim-runtime');
-        if (runtimeResponse.ok) manimRuntime = await runtimeResponse.json();
+      if (apiCompatible && !remotionRuntime) {
+        const runtimeResponse = await fetch('/api/remotion-runtime');
+        if (runtimeResponse.ok) remotionRuntime = await runtimeResponse.json();
       }
       if (historyResponse) {
         if (!historyResponse.ok) throw Error('Không đọc được lịch sử kịch bản.');
@@ -336,7 +343,7 @@ async function refresh() {
   } catch (error) {
     $('connection').textContent = 'Chưa kết nối'; notice(error.message, true);
     const panel=$('scene-progress');
-    if(panel && !panel.hidden){panel.replaceChildren();panel.className='scene-progress error';panel.setAttribute('aria-busy','false');el('strong','Mất kết nối máy chủ · Chưa xác định được tiến trình Manim',panel);}
+    if(panel && !panel.hidden){panel.replaceChildren();panel.className='scene-progress error';panel.setAttribute('aria-busy','false');el('strong','Mất kết nối máy chủ · Chưa xác định được tiến trình Remotion',panel);}
   }
   finally { refreshing = false; }
 }

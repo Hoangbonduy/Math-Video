@@ -107,7 +107,7 @@ def _design(session,context,story,assets,index,previous,issues):
       'Choose one supplied template; construct it with supported primitives. Coordinates are normalized centers with y DOWN; graphs have mathematical coordinates with y UP. '
       'All IDs must be simple unique identifiers. Colors MUST use six hex digits, e.g. #888888, never #888. '
       'Object points are LOCAL to its box, both coordinates [0,1]: horizontal line [[0,0.5],[1,0.5]], vertical line [[0.5,1],[0.5,0]]. '
-      'Never put negative or signed Manim coordinates in points; use points=[] for non-path objects. '
+      'Never put negative or signed Remotion coordinates in points; use points=[] for non-path objects. '
       'Use overlap_with=[] for unrelated objects. Declare specific intentional containment, layering or assembly pairs; never exempt unrelated collisions. Non-text labels should normally be empty; create separate text objects for readable labels. '
       'Group components that form one coherent illustration so they transform together. Group members can reference objects or groups, no cycles or multiple parents. '
       'Use a graph object plus graph spec for mathematical curves. Bind point_on_graph using x_expression of a parameter; line_through_points uses source_a and source_b; tangent_line uses a point on graph. '
@@ -211,12 +211,12 @@ def _patch(session,context,story,design,index,issues):
     return result
 
 
-def _review(root,session,vision,story,design,manifest,checks,index,phase_prefix="v2",visual_handoff=None):
+def _review(root,session,vision,story,design,manifest,checks,index,phase_prefix="v2",visual_handoff=None,visual_intent=None):
     schema=copy.deepcopy(contract.REVIEW_SCHEMA)
     issue=schema['properties']['issues']['items']['properties']
     issue['object_ids']['items']=dict(type='string',enum=[o['id'] for o in design['objects']]+[g['id'] for g in design['groups']])
     issue['beat_id']=dict(type='string',enum=[b['id'] for b in story['beats']])
-    response=session.call(f'{phase_prefix}_visual_review_{index}',scene_vision.messages(root,story,design,manifest,checks,visual_handoff=visual_handoff),schema=schema,client=vision,pricing=session.job['vision_pricing'])
+    response=session.call(f'{phase_prefix}_visual_review_{index}',scene_vision.messages(root,story,design,manifest,checks,visual_handoff=visual_handoff,visual_intent=visual_intent),schema=schema,client=vision,pricing=session.job['vision_pricing'])
     review=parse_object(scene_vision.text(response,session.job['vision_pricing']['model']))
     contract.structure(review,contract.REVIEW_SCHEMA,'visual_review')
     expected=[(b['id'],criterion) for b in story['beats'] for criterion in b['criteria']]
@@ -239,7 +239,7 @@ def verify_quality(root,artifact):
     if not path:raise WorkflowError('SCENE_QUALITY_REQUIRED','Thiết kế mới cần qua kiểm tra hình ảnh trước khi duyệt.')
     quality=store.read_json(store.project_path(root,path))
     if quality.get('design_sha256')!=artifact['sha256']:raise WorkflowError('SCENE_QUALITY_REQUIRED','Thiết kế chưa qua đủ kiểm tra hoặc bằng chứng không đúng phiên bản.')
-    ref=artifact.get('manim_render') or {}
+    ref=artifact.get('remotion_render') or {}
     if quality.get('video_sha256')!=ref.get('sha256'):raise WorkflowError('STALE_REVIEW','Bằng chứng không đúng video đang duyệt.')
     for item in quality.get('evidence_files',[]):
         target=store.project_path(root,item['path'])
@@ -287,7 +287,7 @@ def reviewable_draft(root, directory, job):
         evidence_files=draft['files'], issues=job.get('quality_issues', []))
     _write(work/'quality.json', quality)
     return work/'design.json', dict(review_path=str((work/'design.md').relative_to(root)),
-        render_engine='manim', manim_render=ref, design_pipeline=version, quality_passed=False,
+        render_engine='remotion', remotion_render=ref, design_pipeline=version, quality_passed=False,
         quality_path=str((work/'quality.json').relative_to(root)),
         storyboard_path=str((work/'storyboard.json').relative_to(root)))
 
@@ -337,6 +337,7 @@ def _pre_render(session,context,story,design,assets,index,work):
 
 
 def generate(root,directory,session,context):
+    raise WorkflowError('DESIGN_CHANGE_REQUIRED','Tạo lượt Remotion mới thay cho pipeline Manim cũ.')
     from src.scene_design.script_visuals import with_visual_handoff
     context=with_visual_handoff(context)
     session.max_requests=MAX_REQUESTS
@@ -348,10 +349,10 @@ def generate(root,directory,session,context):
     if final.exists():
         quality=store.read_json(final)
         if quality.get('passed'):
-            design=store.read_json(directory/'design.json');ref=store.read_json(directory/'manim_render.json')
-            artifact=dict(sha256=store.digest(directory/'design.json'),quality_path=str(final.relative_to(root)),manim_render=ref)
+            design=store.read_json(directory/'design.json');ref=store.read_json(directory/'remotion_render.json')
+            artifact=dict(sha256=store.digest(directory/'design.json'),quality_path=str(final.relative_to(root)),remotion_render=ref)
             verify_quality(root,artifact)
-            return directory/'design.json',dict(review_path=str(directory/'design.md'),render_engine='manim',manim_render=ref,design_pipeline=VERSION,quality_path=str(final.relative_to(root)),storyboard_path=str((directory/'storyboard.json').relative_to(root)))
+            return directory/'design.json',dict(review_path=str(directory/'design.md'),render_engine='remotion',remotion_render=ref,design_pipeline=VERSION,quality_path=str(final.relative_to(root)),storyboard_path=str((directory/'storyboard.json').relative_to(root)))
     if final.exists() and job.get('draft'):
         candidate = reviewable_draft(root, directory, job)
         if candidate:
@@ -446,7 +447,7 @@ def generate(root,directory,session,context):
     from src.scene_design import scene_generation as sg
     _write(directory/'assets.json',assets)
     sg._design_files(directory,design,assets,dict(schema_version=VERSION,datasets=design['graphs']))
-    _write(directory/'storyboard.json',story);_write(directory/'manim_render.json',ref)
+    _write(directory/'storyboard.json',story);_write(directory/'remotion_render.json',ref)
     evidence_files=[]
     for path in work.rglob('*'):
         if path.is_file() and path.suffix in ('.json','.png','.jpg'):
@@ -454,4 +455,4 @@ def generate(root,directory,session,context):
     for path in (directory/'design.json',directory/'storyboard.json',root/ref['path'],root/ref['code_path']):evidence_files.append(dict(path=str(path.relative_to(root)),sha256=store.digest(path)))
     quality=dict(passed=True,pipeline_version=VERSION,repairs=index,design_sha256=store.digest(directory/'design.json'),video_sha256=ref['sha256'],storyboard_sha256=store.digest(directory/'storyboard.json'),review_model=job['vision_pricing']['model'],summary=result.get('summary',''),evidence_files=evidence_files,round_path=str(work.relative_to(root)),issues=[])
     _write(final,quality);job.update(progress='ready_for_review',quality_issues=[]);session.save()
-    return directory/'design.json',dict(review_path=str(directory/'design.md'),render_engine='manim',manim_render=ref,design_pipeline=VERSION,quality_path=str(final.relative_to(root)),storyboard_path=str((directory/'storyboard.json').relative_to(root)))
+    return directory/'design.json',dict(review_path=str(directory/'design.md'),render_engine='remotion',remotion_render=ref,design_pipeline=VERSION,quality_path=str(final.relative_to(root)),storyboard_path=str((directory/'storyboard.json').relative_to(root)))

@@ -5,6 +5,8 @@ import hashlib
 from html.parser import HTMLParser
 import http.client
 import ipaddress
+import json
+from pathlib import Path
 import re
 import socket
 from urllib.parse import urlsplit, urljoin, urlunsplit
@@ -111,9 +113,26 @@ def fetch_html(url):
 def citations(response):
     response_text(response)
     trace=response.get('codex',{})
+    # Old cached responses counted every web tool item, including page opens.
+    # Recompute from their durable CLI trace without altering response checksums.
+    activity = trace
+    if trace.get('trace_path'):
+        try:
+            events = [json.loads(line) for line in
+                      (Path(trace['trace_path']) / 'events.jsonl').read_text(encoding='utf-8').splitlines()
+                      if line.strip()]
+            completed = any(event.get('type') == 'turn.completed' for event in events)
+            session_matches = any(event.get('type') == 'thread.started' and
+                                  event.get('thread_id') == trace.get('session_id') for event in events)
+            if not completed or not session_matches:
+                raise WorkflowError('RESEARCH_UNVERIFIED', 'Trace tìm kiếm chưa hoàn tất hoặc không khớp phiên Codex.')
+            from src.shared.codex_client import search_activity
+            activity = search_activity(events)
+        except (OSError, ValueError, TypeError) as exc:
+            raise WorkflowError('RESEARCH_UNVERIFIED', 'Không đọc được trace tìm kiếm Codex đã lưu.') from exc
     if (response.get('usage',{}).get('billing_source')!='codex_subscription'
-            or not trace.get('search_performed') or type(trace.get('search_count')) is not int
-            or not 1<=trace['search_count']<=2):
+            or not activity.get('search_performed') or type(activity.get('search_count')) is not int
+            or not 1<=activity['search_count']<=2):
         raise WorkflowError('RESEARCH_UNVERIFIED','Codex search requires completed search events and 1..2 queries.')
     found=[];seen=set()
     for source in trace.get('sources',[]):

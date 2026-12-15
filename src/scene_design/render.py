@@ -1,4 +1,4 @@
-"""Render one named Manim scene for an agent. See docs/checkpoint_2.md."""
+"""Render one named Remotion scene for an agent. See docs/checkpoint_2.md."""
 
 from __future__ import annotations
 
@@ -85,13 +85,13 @@ def _settings(render_config):
         "quality": preset, "pixel_width": resolution[0], "pixel_height": resolution[1],
         "frame_rate": fps, "frame_height": frame_height,
         "frame_width": frame_height * resolution[0] / resolution[1],
-        "renderer": "cairo", "format": "mp4", "write_to_movie": True,
+        "renderer": "remotion", "format": "mp4", "write_to_movie": True,
         "save_last_frame": False, "save_pngs": False, "save_sections": False,
         "preview": False, "show_in_file_browser": False, "log_to_file": False,
         "dry_run": False, "disable_caching": True, "progress_bar": "none",
     }
     effective = dict(quality=quality, resolution=list(resolution), fps=fps,
-                     timeout_seconds=timeout, renderer="cairo")
+                     timeout_seconds=timeout, renderer="remotion")
     if render_config.get("target_duration") is not None:
         target = render_config["target_duration"]
         if type(target) not in (int, float) or not math.isfinite(target) or target <= 0:
@@ -131,8 +131,8 @@ def _stop_process_group(process):
 
 
 def _run_worker(request_path, project, log, timeout):
-    from src.scene_design.manim_runtime import python_executable
-    executable = python_executable()
+    from src.scene_design.remotion_runtime import node_executable
+    executable = node_executable()
     env = os.environ.copy()
     for key in list(env):
         if key.endswith("API_KEY"):env.pop(key,None)
@@ -140,9 +140,9 @@ def _run_worker(request_path, project, log, timeout):
     env["PATH"] = str(Path(executable).parent) + os.pathsep + env.get("PATH", "")
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
-    worker = Path(__file__).with_name("_render_worker.py").resolve()
+    worker = Path(__file__).resolve().parents[2] / "remotion/render.mjs"
     process = subprocess.Popen(
-        [executable, str(worker), str(request_path)], cwd=project, env=env,
+        [executable, str(worker), str(request_path)], cwd=worker.parent, env=env,
         stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
         start_new_session=(os.name == "posix"),
     )
@@ -162,7 +162,9 @@ def _render_to_temp(work, project, source, scene_name, stem, settings, timeout, 
     report_path = work / "worker_result.json"
     settings = dict(settings, media_dir=str(work / "media"),
                     video_dir=str(rendered.parent), output_file=stem)
-    request = dict(scene_file=str(source), scene_name=scene_name, settings=settings,
+    settings["durationInFrames"] = max(1, round(target_duration * settings["frame_rate"])) if target_duration else 30
+    from src.scene_design.remotion_runtime import browser_executable
+    request = dict(browser_executable=browser_executable(),scene_file=str(source), scene_name=scene_name, settings=settings,
                    expected_video=str(rendered), report_path=str(report_path))
     if collect_layout:
         request["collect_layout"] = True
@@ -181,9 +183,12 @@ def _render_to_temp(work, project, source, scene_name, stem, settings, timeout, 
         raise _worker_failure(report["error"])
     if returncode != 0 or report.get("status") != "success":
         raise RenderFailure("RENDER_FAILED", f"Worker exited with code {returncode}; see log_path")
-    if not rendered.is_file() or rendered.stat().st_size == 0 or not isinstance(report.get("video"), dict):
+    if not rendered.is_file() or rendered.stat().st_size == 0:
         raise RenderFailure("INVALID_VIDEO", "Worker did not produce a validated nonempty MP4")
-    return rendered, report["video"]
+    from src.scene_design.remotion_runtime import video_info
+    info = video_info(rendered)
+    info["layout_telemetry"] = report.get("layout_telemetry", {})
+    return rendered, info
 
 
 def _worker_failure(message):
@@ -195,7 +200,7 @@ def render_scene(project_dir, scene_id, version, scene_file, scene_name, render_
     """Render a scene, preserving prior versions and returning the 2.1 contract.
 
     Relative scene_file paths are resolved against project_dir. Returned paths
-    are absolute. The active Python interpreter must have Manim installed.
+    are absolute. The video Conda environment supplies Node; npm dependencies live in remotion/.
     Clip/log/metadata names are reserved; use a new version to render again.
     """
     result = _result(scene_id, version)
@@ -225,7 +230,7 @@ def render_scene(project_dir, scene_id, version, scene_file, scene_name, render_
                         render_config=None, started_at=started_at, finished_at=None,
                         status="running", video_path=None, log_path=str(log_path), error=None, video=None)
         if not isinstance(scene_name, str) or not scene_name.isidentifier():
-            raise RenderFailure("INVALID_INPUT", "scene_name must be a Python class name")
+            raise RenderFailure("INVALID_INPUT", "scene_name must be a component identifier")
         try:
             source = Path(scene_file).expanduser()
             source = (source if source.is_absolute() else project / source).resolve()
@@ -233,7 +238,7 @@ def render_scene(project_dir, scene_id, version, scene_file, scene_name, render_
         except (TypeError, ValueError, OverflowError) as exc:
             raise RenderFailure("INVALID_INPUT", str(exc)) from exc
         metadata.update(scene_file=str(source), render_config=effective)
-        from src.scene_design.manim_runtime import info as runtime_info
+        from src.scene_design.remotion_runtime import info as runtime_info
         try:
             metadata.update(runtime=runtime_info())
         except Exception as exc:
@@ -244,8 +249,10 @@ def render_scene(project_dir, scene_id, version, scene_file, scene_name, render_
         _write_json_atomic(metadata_path, metadata)
         log.write(json.dumps(metadata, ensure_ascii=False) + "\n")
         log.flush()
-        if source.suffix != ".py" or not source.is_file():
-            raise RenderFailure("SOURCE_NOT_FOUND", f"Python scene file not found: {source}")
+        if source.suffix != ".tsx" or not source.is_file():
+            raise RenderFailure("SOURCE_NOT_FOUND", f"TSX scene file not found: {source}")
+        from src.scene_design.remotion_runtime import validate_source
+        validate_source(source.read_text())
         with TemporaryDirectory(prefix=".render-", dir=project) as work_dir:
             rendered, video_info = _render_to_temp(
                 Path(work_dir), project, source, scene_name, stem, settings,

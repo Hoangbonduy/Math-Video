@@ -68,8 +68,8 @@ def main(argv=None):
             raise WorkflowError('NOT_AVAILABLE', 'Bản v2 hiện chỉ hỗ trợ kịch bản và cảnh đầu tiên.')
         if args.command in ('submit','review','design-preview') and getattr(args,'scene_id',None):
             current=get_status(args.project_dir)
-            if not current['scene_ids'] or args.scene_id != current['scene_ids'][0]:
-                raise WorkflowError('FIRST_SCENE_ONLY', 'Bản v2 hiện chỉ chạy cảnh đầu tiên.')
+            if args.scene_id not in current['scene_ids']:
+                raise WorkflowError('SCENE_NOT_FOUND', 'Scene not found in this project.')
         load_local_env()
         if args.command == "serve-review":
             from src.shared.review_server import serve_review

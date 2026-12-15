@@ -7,4 +7,8 @@ Khởi động lại tiếp tục job đã lưu, không đặt lại số lượ
 Có video thì AI kiểm tra trước. AI đạt vẫn chờ người dùng duyệt.
 Hết lượt sửa: giữ video thành công gần nhất, hiển thị lỗi còn lại và chờ người dùng quyết định.
 Không lần nào render thành công: hiển thị lỗi cùng log, không giả báo có bản nháp.
-Bản v2 vẫn chỉ chạy cảnh đầu tiên. Các job cũ được giữ như lịch sử, không tái dùng chính sách cũ cho lượt mới.
+Bản v2 cho phép chạy từng cảnh được chọn. Các job cũ được giữ như lịch sử, không tái dùng chính sách cũ cho lượt mới.
+
+## Backend Remotion
+
+Luồng hiện tại dùng React/TSX + Remotion 4.0.549. Preview và bản xuất dùng cùng mã và helper được ràng buộc bằng checksum. Video vẫn cần AI kiểm tra bằng chứng và người dùng duyệt. Job mới có render_engine=remotion trong fingerprint để không nhận nhầm cache Manim. Thiết kế/job Manim cũ cần tạo lượt Remotion mới.

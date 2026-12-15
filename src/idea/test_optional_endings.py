@@ -32,8 +32,10 @@ class RevisedEndings(unittest.TestCase):
                 'Comment đáp án nhé. Đăng ký kênh Axiora để biết thêm chi tiết.')
         draft = dict(draft_fixture(), narration=text)
         validate_narration(draft, sources(), brief)
-        for broken in (text.replace('Comment đáp án nhé. ', ''), text + ' Hết.',
-                       text.replace('Vậy 1 chia 0,0000001 bằng bao nhiêu? ', '')):
+        for revised in (text.replace('Comment đáp án nhé.', 'Bạn hãy bình luận đáp án nhé!'),
+                        text.replace('Đăng ký kênh Axiora để biết thêm chi tiết.', 'Đăng ký Axiora để tìm hiểu thêm nhé!')):
+            self.assertEqual(check_continuous_narration_rules(revised, brief), [])
+        for broken in (text.replace('Vậy 1 chia 0,0000001 bằng bao nhiêu? ', ''),):
             self.assertTrue(check_continuous_narration_rules(broken, brief))
 
     def test_optional_lines_are_independent_including_numbered_gaps(self):
@@ -80,8 +82,8 @@ class RevisedEndings(unittest.TestCase):
         script['scenes'][-1]['narration'] = ' '.join([LINES[-3], QUESTION, closing])
         validate_editorial(script, brief=brief)
         script['scenes'][-1]['narration'] = ' '.join([LINES[-3], QUESTION] + closing.split('. ')[:1])
-        with self.assertRaises(store.WorkflowError):
-            validate_editorial(script, brief=brief)
+        # Closing completeness is checked by Critic, not an exact string matcher.
+        validate_editorial(script, brief=brief)
 
     def test_no_ending_needs_neither_closing_motion_nor_question_visual(self):
         script = script_fixture()
@@ -116,8 +118,8 @@ class RevisedEndings(unittest.TestCase):
         script['scenes'][-1].update(narration=question + ' Comment đáp án nhé. ' + LINES[-1],
             visual_intent='Hiện chữ: ' + question + ' Không hiển thị đáp án. Hình vẫn xoay khi đọc câu chốt.')
         validate_editorial(script, brief=brief)
-        for broken in (text.replace(question, 'Thanh socola sẽ thế nào?'),
-                       text.replace(question + ' ', ''),
+        self.assertEqual(check_continuous_narration_rules(text.replace(question, 'Thanh socola sẽ thế nào?'), brief), [])
+        for broken in (text.replace(question + ' ', ''),
                        text.replace('Comment đáp án nhé.', 'Đáp án là thanh sẽ biến mất.')):
             self.assertTrue(check_continuous_narration_rules(broken, brief))
 
@@ -163,6 +165,21 @@ class RevisedEndings(unittest.TestCase):
         with self.assertRaisesRegex(store.WorkflowError, 'Critic chưa duyệt: rule_6'):
             validate_critique(critique, draft, sources(), brief_fixture())
 
+    def test_critic_still_rejects_missing_or_changed_ending_meaning(self):
+        from src.idea.narration import validate_critique, critic_messages
+        from src.idea.test_guideline_pipeline import critique_fixture
+        draft = draft_fixture()
+        draft['narration'] = draft['narration'].replace(LINES[-1], 'Hẹn gặp lại.')
+        critique = critique_fixture(draft['narration'])
+        critique['all_passed'] = False
+        for item in critique['checks']:
+            if item['rule'] == 'rule_8':
+                item.update(passed=False, reason='Câu chốt bỏ mất lời kêu gọi đăng ký kênh')
+        with self.assertRaisesRegex(store.WorkflowError, 'Critic chưa duyệt: rule_8'):
+            validate_critique(critique, draft, sources(), brief_fixture())
+        prompt = critic_messages('Giấy', brief_fixture(), draft)[0]['content']
+        self.assertIn('Không yêu cầu phần kết khớp nguyên văn', prompt)
+
     def test_outdated_job_is_rejected_before_any_request(self):
         with TemporaryDirectory() as temp:
             directory = Path(temp)
@@ -173,6 +190,32 @@ class RevisedEndings(unittest.TestCase):
                 with self.assertRaisesRegex(store.WorkflowError, 'GUIDELINE_CHANGED'):
                     _produce(Session(directory, job, router), 'Giấy', brief_fixture())
             self.assertEqual(router.requests, [])
+
+    def test_defaults_and_six_line_framework_without_remotion_style(self):
+        from src.idea.guidelines import extract_goal_info
+        from src.idea.narration import editing_messages
+        from src.idea.service import default_values, inputs
+
+        defaults = default_values()
+        self.assertNotIn('style', defaults)
+        self.assertEqual(defaults['topic'], '')
+        _, brief = inputs(dict(defaults, topic='Đạo hàm là gì?'))
+        goal = extract_goal_info(brief)
+        self.assertFalse(goal['has_line5'])
+        self.assertTrue(goal['has_line6'])
+        self.assertEqual(goal['closing_text'], 'Đăng ký kênh Axiora để biết thêm chi tiết.')
+
+        _, legacy_brief = inputs(dict(topic='Tỉ lệ', goal='1. Mở đầu: Vì sao?\n2. Bối cảnh: Nền.\n3. Triển khai: Bước.\n4. Kết quả: Xong.',
+                                      duration='30–60 giây', style='1. Điểm chạy.\n2. Phóng to.'))
+        legacy_goal = extract_goal_info(legacy_brief)
+        self.assertFalse(legacy_goal['has_line5'])
+        self.assertFalse(legacy_goal['has_line6'])
+
+        # Phase 2 slicing should not resend full web sources.
+        msgs = editing_messages('Giấy', brief_fixture(), sources(), draft_fixture())
+        ctx = json.loads(msgs[1]['content'])
+        self.assertNotIn('sources', ctx)
+        self.assertIn('narration_draft', ctx)
 
 
 if __name__ == '__main__':

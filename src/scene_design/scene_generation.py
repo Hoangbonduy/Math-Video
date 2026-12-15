@@ -9,6 +9,7 @@ from pathlib import Path
 from src.shared import _workflow_store as store
 from src.shared._workflow_store import WorkflowError
 from src.shared.ai_client import SUBSCRIPTION_SOURCES, subscription_billing
+from src.shared import ai_config
 from src.shared.ai_config import get_backend, get_model
 from src.idea.content import parse_object
 from src.shared.job_session import Session, _job_lock, _json_bytes, _now, _used
@@ -24,7 +25,72 @@ BUDGET=0.50
 BASE='generation/checkpoint_5'
 DESIGN_REPAIR_LIMIT=2
 DESIGN_PIPELINE_VERSION=3
-DESIGN_PROMPT_VERSION=16
+DESIGN_PROMPT_VERSION=21
+
+
+def _scene_snapshot(root,project,reviews,sid,drafts=None):
+    """Safely load a rendered/coded scene snapshot when verified or approved."""
+    from src.shared import workflow as wf
+    artifact=wf._latest(project,'scene_design',sid)
+    if artifact and artifact.get('invalidated'):
+        artifact=None
+    if artifact:
+        review_status=wf._request(reviews,artifact)['status']
+        if artifact.get('quality_passed') is False and review_status!='approved':
+            artifact=None
+    draft=(drafts or {}).get(sid) if artifact is None else None
+    if draft:
+        if draft.get('status')=='failed' or (draft.get('review') or {}).get('passed') is not True:
+            draft=None
+    design_rel=artifact['path'] if artifact else (draft or {}).get('design_path')
+    if not design_rel:
+        return None,None
+    design_path=store.project_path(root,design_rel)
+    if not design_path.is_file():
+        return None,None
+    try:
+        design=store.read_json(design_path)
+    except Exception:
+        return None,None
+    code_rel=((artifact.get('remotion_render') or {}).get('code_path') if artifact
+              else ((draft or {}).get('reference') or {}).get('code_path'))
+    code=None
+    if code_rel:
+        code_path=store.project_path(root,code_rel)
+        if code_path.is_file():
+            try:
+                code=code_path.read_text(encoding='utf-8')[:4000]
+            except Exception:
+                code=None
+    snapshot=dict(
+        scene_id=sid,
+        narration=design.get('narration',''),
+        visual_strategy=design.get('visual_strategy',''),
+        objects=design.get('objects',[]),
+        groups=design.get('groups',[]),
+        **({'code':code} if code else {}),
+    )
+    sha=artifact.get('sha256') if artifact else store.digest(design_path)
+    return snapshot,sha
+
+
+def _previous_scene_context(root,project,reviews,target,drafts=None):
+    """Load the actual rendered/coded previous scene so s2+ inherits real Remotion state."""
+    scene_ids=project.get('scene_ids',[])
+    if target not in scene_ids:
+        return None,None
+    index=scene_ids.index(target)
+    if index<=0:
+        return None,None
+    return _scene_snapshot(root,project,reviews,scene_ids[index-1],drafts)
+
+
+def _opening_scene_context(root,project,reviews,target,drafts=None):
+    """Load s1 snapshot for closing scenes so the final visual composition can loop back."""
+    scene_ids=project.get('scene_ids',[])
+    if not scene_ids or target!=scene_ids[-1] or target==scene_ids[0]:
+        return None,None
+    return _scene_snapshot(root,project,reviews,scene_ids[0],drafts)
 
 
 def _index(root):
@@ -48,7 +114,7 @@ def summary(root):
     project=store.read_json(root/'project.json')
     script=next((a for a in reversed(project['artifacts']) if a['stage']=='script' and not a.get('invalidated')), {})
     def current(job):
-        return (job.get('status')!='cancelled' and
+        return (job.get('status')!='cancelled' and job['input'].get('render_engine')=='remotion' and
                 job['input'].get('model',get_model())==get_model() and
                 job['input'].get('script_sha256',script.get('sha256'))==script.get('sha256'))
     result = dict(model=get_model(),budget_usd=BUDGET,budget_used_usd=sum(_used(j) for j in _billing_jobs(root)),
@@ -90,8 +156,13 @@ def _context(root,project,reviews):
         raise WorkflowError('INVALID_SCRIPT','Structured scene order differs from approved script')
     total=sum(len(s['narration'].split()) for s in scenes)
     if not total: raise WorkflowError('INVALID_SCRIPT','Empty narration')
-    seconds=wf._request(reviews,script)['read_check']['seconds']
-    durations={s['scene_id']:seconds*len(s['narration'].split())/total for s in scenes}
+    # Existing clips retain their reviewed design duration. New designs get
+    # measured audio timing in run_scenes, never the manual reading estimate.
+    durations = {}
+    for scene in scenes:
+        design = wf._latest(project, 'scene_design', scene['scene_id'])
+        durations[scene['scene_id']] = (store.read_json(root / design['path'])['duration']
+            if design else None)
     return script,payload,durations
 
 
@@ -129,7 +200,7 @@ def _design_files(directory,design,assets,data):
     rights='\n## Ảnh và giấy phép\n\n'
     for asset in assets['assets']:
         rights+=f"- {asset['asset_id']}: {asset['license']} — {asset['author']}\n  - Nguồn: {asset['source_page']}\n  - File: {asset['path']}\n  - Hồ sơ quyền: {asset['evidence_path']}\n"
-    if not assets['assets']: rights+='Không dùng ảnh ngoài; minh họa bằng đồ họa Manim.\n'
+    if not assets['assets']: rights+='Không dùng ảnh ngoài; minh họa bằng đồ họa Remotion.\n'
     store.materialize(directory,'design.md',content=(design_markdown(design)+rights).encode())
 
 
@@ -162,12 +233,9 @@ def _design(root,directory,session,context):
     from src.scene_design.script_visuals import with_visual_handoff
     context=with_visual_handoff(context)
     version=session.job.get('input',{}).get('design_pipeline',DESIGN_PIPELINE_VERSION)
-    if version==1:
-        return _legacy_design(root,directory,session,context)
-    if version==3:
-        from src.scene_design.scene_code_pipeline import generate
-    else:
-        from src.scene_design.scene_pipeline import generate
+    if version!=3:
+        raise WorkflowError('DESIGN_CHANGE_REQUIRED','Tạo lượt mới bằng Remotion; không tiếp tục job Manim cũ.')
+    from src.scene_design.scene_code_pipeline import generate
     return generate(root,directory,session,context)
 
 
@@ -179,18 +247,18 @@ def _legacy_design(root,directory,session,context):
         data=validate_design(design,context['scene'],context['target_seconds'],assets['assets'])
         _write(directory,'data.json',data)
         reference=render_design(root,directory,session.job,design,assets,context['config'])
-        _write(directory,'manim_render.json',reference)
-        return directory/'design.json',dict(review_path=str(directory/'design.md'),render_engine='manim',manim_render=reference)
+        _write(directory,'remotion_render.json',reference)
+        return directory/'design.json',dict(review_path=str(directory/'design.md'),render_engine='remotion',remotion_render=reference)
     session.job['progress']='planning_assets'; session.save()
     query_result=parse_object(response_text(session.call('asset_plan',_messages(
-        'Propose zero to two Wikimedia Commons image search queries for this educational scene. Use queries=[] for mathematics, geometry, graphs, speedometers and diagrams: build them with Manim primitives. Request images only for essential real-world photographic content.',context),schema=ASSET_SCHEMA)))
+        'Propose zero to two Wikimedia Commons image search queries for this educational scene. Use queries=[] for mathematics, geometry, graphs, speedometers and diagrams: build them with Remotion primitives. Request images only for essential real-world photographic content.',context),schema=ASSET_SCHEMA)))
     schema_check(query_result,ASSET_SCHEMA)
     if len(query_result['queries'])>2 or any(not q.strip() or len(q)>200 for q in query_result['queries']):
         raise WorkflowError('INVALID_SCENE_DESIGN','At most two short asset queries')
     assets=context.get('shared_assets') or scene_assets.collect(root,directory,query_result['queries'])
     _write(directory,'assets.json',assets)
     context=dict(context,available_assets=assets)
-    instruction=('Design a coherent Vietnamese 2D Manim scene. Preserve scene_id and narration EXACTLY. '
+    instruction=('Design a coherent Vietnamese 2D Remotion scene. Preserve scene_id and narration EXACTLY. '
         'duration must equal target_seconds. Coordinates are normalized [0,1], centers, y increases DOWN. '
         'Every object, including images, MUST have a six-digit hex color such as #F2F6FC or #56DFC5; never empty or a named color. '
         'Use the supplied config.foreground and config.accent for a consistent palette. '
@@ -242,8 +310,8 @@ def _legacy_design(root,directory,session,context):
             response=session.call(phase,messages,schema=schema)
     _design_files(directory,design,assets,data)
     reference=render_design(root,directory,session.job,design,assets,context['config'])
-    _write(directory,'manim_render.json',reference)
-    return directory/'design.json',dict(review_path=str(directory/'design.md'),render_engine='manim',manim_render=reference)
+    _write(directory,'remotion_render.json',reference)
+    return directory/'design.json',dict(review_path=str(directory/'design.md'),render_engine='remotion',remotion_render=reference)
 
 
 def _clip_version(root,scene_id):
@@ -259,32 +327,48 @@ def _clip_version(root,scene_id):
 def render_reference(root,scene_id,video,rendered):
     metadata_path=root/f"logs/{scene_id}_{rendered['clip_version']}.json"
     metadata=store.read_json(metadata_path)
-    from src.scene_design.manim_runtime import info as runtime_info
+    from src.scene_design.remotion_runtime import info as runtime_info
     return dict(path=str(Path(video).relative_to(root)),sha256=store.digest(Path(video)),
                 code_path=rendered['code_path'],code_sha256=store.digest(root/rendered['code_path']),
                 log_path=str(metadata_path.with_suffix('.log').relative_to(root)),
                 metadata_path=str(metadata_path.relative_to(root)),version=rendered['clip_version'],
-                renderer='manim',runtime=metadata.get('runtime') or runtime_info(),video=metadata['video'])
+                renderer='remotion',runtime=metadata.get('runtime') or runtime_info(),video=metadata['video'])
+
+
+def prune_scene_videos(root,scene_id,keep_paths):
+    """Remove obsolete preview MP4s for scene_id not listed in keep_paths."""
+    root=Path(root)
+    keep={store.project_path(root,p).resolve() for p in (keep_paths or ()) if p}
+    previews=root/'previews'
+    if not previews.is_dir():
+        return []
+    removed=[]
+    for candidate in sorted(previews.glob(f'{scene_id}_v*.mp4')):
+        if candidate.is_symlink() or not candidate.is_file():
+            continue
+        if candidate.resolve() not in keep:
+            candidate.unlink(missing_ok=True)
+            removed.append(str(candidate.relative_to(root)))
+    return removed
 
 
 def _clip(root,directory,session,context):
-    # Publish the exact Manim movie already reviewed at the design gate.
+    # Publish the exact Remotion movie already reviewed at the design gate.
     artifact=context.get('design_artifact',{})
     preview=context.get('design_preview') or {}
-    rendered=artifact.get('manim_render') or (preview if preview.get('renderer')=='manim' else None)
+    rendered=artifact.get('remotion_render') or (preview if preview.get('renderer')=='remotion' else None)
     if rendered and (context.get('reuse_approved_render') or (not context.get('feedback') and not context.get('previous_code'))):
         from src.shared import workflow as wf
         wf._verify(root,artifact)
         for path,checksum in ((rendered['path'],rendered['sha256']),
                               (rendered['code_path'],rendered['code_sha256'])):
             if store.digest(store.project_path(root,path))!=checksum:
-                raise WorkflowError('ARTIFACT_CHANGED','Manim candidate changed after design review')
+                raise WorkflowError('ARTIFACT_CHANGED','Remotion candidate changed after design review')
         return root/rendered['path'],dict(clip_version=rendered.get('render_version',rendered['version']),code_path=rendered['code_path'],
-                                         render_engine='manim',reused_design_render=True)
+                                         render_engine='remotion',reused_design_render=True)
     if artifact.get('design_pipeline') in (2,3):
-        raise WorkflowError('DESIGN_CHANGE_REQUIRED','Cảnh cần sửa qua quy trình kế hoạch/mã Manim và kiểm tra hình lại trước khi duyệt.')
-    from src.scene_design.manim_agent import render_candidate
-    return render_candidate(root,directory,session,context)
+        raise WorkflowError('DESIGN_CHANGE_REQUIRED','Cảnh cần sửa qua quy trình kế hoạch/mã Remotion và kiểm tra hình lại trước khi duyệt.')
+    raise WorkflowError('DESIGN_CHANGE_REQUIRED','Hãy tạo lại thiết kế bằng Remotion trước khi dựng clip.')
 
 
 
@@ -343,12 +427,29 @@ def validate_evidence_budget(value):
         raise WorkflowError('INVALID_INPUT','evidence_frame_budget must be an integer >= 2')
 
 
+
+def _has_scene_video(root, project, scene_id, drafts):
+    """A JSON design alone does not count as a completed video."""
+    from src.shared import workflow as wf
+    artifact = wf._latest(project, 'scene_design', scene_id)
+    refs = [(artifact or {}).get('remotion_render'),
+            (drafts.get(scene_id) or {}).get('reference')]
+    for ref in refs:
+        if not ref or not ref.get('path'):
+            continue
+        path = store.project_path(root, ref['path'])
+        if (path.is_file() and path.stat().st_size > 0
+                and (not ref.get('sha256') or store.digest(path) == ref['sha256'])):
+            return True
+    return False
+
+
 def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=False, attempt_id=None, auto_continue=False, prepare_only=False, evidence_frame_budget=None):
     validate_evidence_budget(evidence_frame_budget)
     if evidence_frame_budget is not None and (not scene_id or attempt_id or auto_continue or retry_uncertain or prepare_only):
         raise WorkflowError('INVALID_INPUT','Evidence collection requires one scene and cannot be combined with a new attempt or retry')
     from src.shared import workflow as wf
-    from src.scene_design.manim_runtime import info as runtime_info
+    from src.scene_design.remotion_runtime import info as runtime_info
     if attempt_id is not None and (not isinstance(attempt_id,str) or not attempt_id or len(attempt_id)>128 or retry_uncertain):
         raise WorkflowError("INVALID_INPUT", "Mã lượt chạy mới không hợp lệ")
     repairs=repair_limit(trial_mode)
@@ -361,9 +462,9 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
             if evidence_frame_budget is not None and (stage!='scene_design' or DESIGN_PIPELINE_VERSION!=3):
                 raise WorkflowError('INVALID_INPUT','Evidence collection requires a V3 scene design')
             if stage not in ('scene_design','scene_clip'): return wf._view(root,project,reviews)
-            if not project['scene_ids'] or (scene_id is not None and scene_id != project['scene_ids'][0]) or auto_continue:
-                raise WorkflowError('FIRST_SCENE_ONLY','Bản v2 hiện chỉ chạy cảnh đầu tiên.')
-            scene_id=project['scene_ids'][0]
+            if not project['scene_ids'] or (scene_id is not None and scene_id not in project['scene_ids']):
+                raise WorkflowError('SCENE_NOT_FOUND', 'Scene not found in this project.')
+            scene_id=scene_id or project['scene_ids'][0]
             if auto_continue and scene_id is not None:
                 targets=project['scene_ids'][project['scene_ids'].index(scene_id):]
             else:
@@ -381,6 +482,10 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                     return saved
                 return None
             eligible=[s for s in targets if not (a:=wf._latest(project,stage,s)) or wf._request(reviews,a)['status']=='changes_requested' or evidence_resume(a) or (attempt_id and stage=='scene_design' and wf._request(reviews,a)['status']=='pending')]
+            if auto_continue and stage == 'scene_design':
+                from src.scene_design.scene_drafts import current
+                existing_drafts = current(root)
+                eligible = [sid for sid in targets if not _has_scene_video(root,project,sid,existing_drafts)]
             if not eligible: return wf._view(root,project,reviews)
             script,payload,durations=_context(root,project,reviews)
             approval_sha256=wf._verify_script_approval(script,wf._request(reviews,script))
@@ -409,16 +514,49 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
             if stage != "scene_design": raise WorkflowError("INVALID_INPUT", "Chạy thử áp dụng cho thiết kế cảnh.")
         failures=[]
         for target in eligible:
+            # Do network/FFmpeg work outside the project-state lock and only for
+            # the requested new design. Approved artifacts are never rewritten.
+            timing = None
+            recovered = evidence_resume(wf._latest(project,stage,target))
+            if recovered:
+                # Evidence collection uses the original job contract, even offline.
+                timing = recovered['input'].get('narration_timing')
+                durations[target] = recovered['input']['target_seconds']
+            elif stage == 'scene_design':
+                from src.preview.video_export import prepare_scene_audio
+                from src.scene_design.scene_theme import FPS
+                scene_audio = next(s for s in payload['script']['scenes'] if s['scene_id'] == target)
+                prep_path = root / BASE / ('audio_preparation_' + target + '.json')
+                try:
+                    store.atomic_write(prep_path, dict(status='working',scene_id=target))
+                    timing = prepare_scene_audio(root, scene_audio, FPS,
+                        is_last=target == project['scene_ids'][-1])
+                    store.atomic_write(prep_path, dict(status='ready',scene_id=target,timing=timing))
+                except Exception as exc:
+                    store.atomic_write(prep_path, dict(status='failed',scene_id=target,error=redact(str(exc))))
+                    if isinstance(exc,WorkflowError):
+                        raise WorkflowError(exc.code, target + ': ' + str(exc)) from exc
+                    raise WorkflowError('AUDIO_PREPARATION_FAILED', target + ': ' + redact(str(exc))) from exc
             with store.locked_project(root):
                 project,reviews=wf._load(root)
-                current_script,_,current_durations=_context(root,project,reviews)
-                if (wf._verify_script_approval(current_script,wf._request(reviews,current_script)) != approval_sha256
-                    or current_durations != durations):
+                current_script,_,_=_context(root,project,reviews)
+                if wf._verify_script_approval(current_script,wf._request(reviews,current_script)) != approval_sha256:
                     raise WorkflowError('STALE_JOB','Script approval changed before scene generation')
+                if timing:
+                    durations[target] = timing['target_seconds']
                 base=wf._latest(project,stage,target)
                 resumed_evidence=evidence_resume(base)
-                if project['stage']!=stage or (base and not resumed_evidence and wf._request(reviews,base)['status']!='changes_requested' and not (attempt_id and stage=='scene_design' and wf._request(reviews,base)['status']=='pending')): continue
-                if base: wf._verify(root,base)
+                if project['stage']!=stage or (base and not resumed_evidence and wf._request(reviews,base)['status']!='changes_requested' and not (attempt_id and stage=='scene_design' and wf._request(reviews,base)['status']=='pending') and not (auto_continue and stage=='scene_design')): continue
+                if base:
+                    checked_base = base
+                    if auto_continue and stage == 'scene_design':
+                        video_path = (base.get('remotion_render') or {}).get('path')
+                        if video_path and not store.project_path(root,video_path).exists():
+                            # A missing generated movie may be recreated, while
+                            # all source/design evidence must remain intact.
+                            checked_base = dict(base,bundle={k:v for k,v in base.get('bundle',{}).items()
+                                if v['path'] != video_path})
+                    wf._verify(root,checked_base)
                 scene=next(s for s in payload['script']['scenes'] if s['scene_id']==target)
                 feedback=wf._request(reviews,base)['feedback'] if base else None
                 failed_feedback=project.get('failed_scene_feedback',{}).get(target,{})
@@ -433,11 +571,30 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                 fingerprint=dict(stage=stage,scene_id=target,version=version,script_version=script['version'],script_sha256=script['sha256'],
                     approval_sha256=approval_sha256,target_seconds=durations[target],
                     script_bundle=script['bundle'],base_version=base['version'] if base else None,base_sha256=base['sha256'] if base else None,feedback=feedback,
-                    config=config,design_sha256=design['sha256'] if design else None,model=get_model(),**(dict(design_pipeline=DESIGN_PIPELINE_VERSION,design_prompt_version=DESIGN_PROMPT_VERSION if DESIGN_PIPELINE_VERSION==3 else 8,max_repairs=repairs) if stage=='scene_design' and DESIGN_PIPELINE_VERSION in (2,3) else {}))
+                    render_engine='remotion',config=config,design_sha256=design['sha256'] if design else None,model=get_model(),**(dict(design_pipeline=DESIGN_PIPELINE_VERSION,design_prompt_version=DESIGN_PROMPT_VERSION if DESIGN_PIPELINE_VERSION==3 else 8,max_repairs=repairs) if stage=='scene_design' and DESIGN_PIPELINE_VERSION in (2,3) else {}))
+                if timing:
+                    fingerprint['narration_timing'] = timing
                 previous_render=None
+                is_opening_scene = (target == project['scene_ids'][0])
+                is_closing_scene = (target == project['scene_ids'][-1])
                 if stage=='scene_design':
                     fingerprint['execution_policy']=dict(prompt_version=DESIGN_PROMPT_VERSION,max_repairs=2,
-                        human_approval_required=True,visual_review_before_human=True)
+                        human_approval_required=True,visual_review_before_human=ai_config.scene_visual_review_enabled())
+                    from src.scene_design.scene_drafts import current as current_drafts
+                    _drafts_for_prev=current_drafts(root)
+                    prev_scene_snapshot,prev_scene_sha=_previous_scene_context(root,project,reviews,target,_drafts_for_prev)
+                    if prev_scene_sha:
+                        fingerprint['previous_scene_sha256']=prev_scene_sha
+                    opening_scene_snapshot,opening_scene_sha=(
+                        _opening_scene_context(root,project,reviews,target,_drafts_for_prev)
+                        if is_closing_scene else (None,None)
+                    )
+                    if opening_scene_sha:
+                        fingerprint['opening_scene_sha256']=opening_scene_sha
+                else:
+                    _drafts_for_prev={}
+                    prev_scene_snapshot=None
+                    opening_scene_snapshot=None
                 if 'global_visuals' in payload['script']:
                     from src.scene_design.script_visuals import VERSION
                     fingerprint['visual_handoff_version']=VERSION
@@ -484,7 +641,6 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                         raise WorkflowError('CODEX_RESULT_UNKNOWN','Resolve the saved request before changing evidence')
                     job['evidence_options']=dict(frame_budget=evidence_frame_budget)
                     store.atomic_write(directory/'job.json',job)
-                is_opening_scene = (target == project['scene_ids'][0])
                 context = dict(
                     script=payload['script'],
                     brief=payload['brief'],
@@ -492,13 +648,18 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                     target_seconds=durations[target],
                     config=config,
                     feedback=feedback,
-                    is_opening_scene=is_opening_scene
+                    is_opening_scene=is_opening_scene,
+                    is_closing_scene=is_closing_scene,
+                    narration_timing=timing
                 )
                 if job.get('evidence_options') and stage=='scene_design':
                     context['evidence_frame_budget']=job['evidence_options']['frame_budget']
                 if stage=='scene_design':
-                    from src.scene_design.scene_drafts import current as current_drafts
-                    drafts=current_drafts(root)
+                    drafts=_drafts_for_prev
+                    if prev_scene_snapshot:
+                        context['previous_scene_in_video']=prev_scene_snapshot
+                    if opening_scene_snapshot:
+                        context['opening_scene_in_video']=opening_scene_snapshot
                     latest_design=None
                     latest_storyboard=None
                     if not attempt_id and target in drafts:
@@ -541,7 +702,7 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                     context['approved_design']=store.read_json(root/design['path'])
                     context['design_artifact']=design
                     preview=project.get('design_previews',{}).get(target+':'+design['version'])
-                    context['design_preview']=preview if preview and preview.get('renderer')=='manim' else None
+                    context['design_preview']=preview if preview and preview.get('renderer')=='remotion' else None
                     design_dir=Path(design['review_path']).parent
                     context['data']=store.read_json(design_dir/'data.json')
                     context['assets']=store.read_json(design_dir/'assets.json')
@@ -552,13 +713,13 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
             try:
                 selected_retry=retry_uncertain if any(c['call_id']==retry_uncertain for c in job['calls']) else None
                 other=sum(_used(j) for j in _billing_jobs(root) if j['job_id']!=job_id)
-                reuse=stage=='scene_clip' and bool((context.get('design_artifact') or {}).get('manim_render') or context.get('design_preview')) and not context.get('feedback') and not context.get('previous_code')
+                reuse=stage=='scene_clip' and bool((context.get('design_artifact') or {}).get('remotion_render') or context.get('design_preview')) and not context.get('feedback') and not context.get('previous_code')
                 local_design=stage=='scene_design' and DESIGN_PIPELINE_VERSION==1 and _restore_cached_design(directory,job,context)
                 local_only=reuse or local_design
                 session=Session(directory,job,None if local_only else CLIENT_FACTORY(),selected_retry,budget_usd=BUDGET,other_used=other)
                 refresh_pricing=(job.get('status')=='failed' and job['calls'] and
                                  all(c['status']=='rejected' for c in job['calls']))
-                job.update(status='working',progress='rendering_manim' if local_only else 'checking_model',last_error=None); session.save()
+                job.update(status='working',progress='rendering_remotion' if local_only else 'checking_model',last_error=None); session.save()
                 if not local_only and ('pricing' not in job or refresh_pricing):
                     pricing=session.client.preflight(search=False)
                     if job.get('pricing') and job['pricing']!=pricing:
@@ -573,15 +734,15 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                 assets=store.read_json(Path(source).parent/'assets.json') if stage=='scene_design' else context['assets']
                 for asset in assets['assets']: paths += [root/asset['path'],root/asset['evidence_path']]
                 if design: paths += [root/c['path'] for c in design['bundle'].values()]+[root/design['path'],root/extra['code_path'],Path(source).with_name(Path(source).stem+'.mp4')]
-                if extra.get('manim_render'):
-                    rendered=extra['manim_render']
+                if extra.get('remotion_render'):
+                    rendered=extra['remotion_render']
                     paths += [root/rendered[k] for k in ('path','code_path','log_path','metadata_path')]
                 if stage=='scene_clip': paths += [root/f"logs/{target}_{extra['clip_version']}.json",root/f"logs/{target}_{extra['clip_version']}.log"]
                 with store.locked_project(root):
                     project,reviews=wf._load(root); current=wf._latest(project,stage,target)
                     current_script,_,current_durations=_context(root,project,reviews)
                     if (wf._verify_script_approval(current_script,wf._request(reviews,current_script)) != fingerprint['approval_sha256']
-                        or current_durations[target] != fingerprint['target_seconds']):
+                        or (stage=='scene_clip' and current_durations[target] != fingerprint['target_seconds'])):
                         raise WorkflowError('STALE_JOB','Script approval or target duration changed; result retained but not registered')
                     same_base=((current['version'] if current else None)==fingerprint['base_version']
                                and (current['sha256'] if current else None)==fingerprint['base_sha256'])
@@ -595,14 +756,21 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                     wf._submit(root,project,reviews,stage,extra.get('clip_version',version),source,target,None)
                     artifact=wf._latest(project,stage,target)
                     artifact.update(origin='ai_scene',job_id=job_id,bundle=_bundle(root,paths),**extra)
-                    if extra.get('manim_render'):
-                        reference=dict(extra['manim_render'],render_version=extra['manim_render']['version'],scene_id=target,version=version,design_sha256=artifact['sha256'])
+                    if extra.get('remotion_render'):
+                        reference=dict(extra['remotion_render'],render_version=extra['remotion_render']['version'],scene_id=target,version=version,design_sha256=artifact['sha256'])
                         project.setdefault('design_previews',{})[target+':'+version]=reference
                     if stage=='scene_design':
                         artifact.pop('recovered_draft',None)
                         artifact.pop('recovered_draft_sha256',None)
                     job.update(status='awaiting_review',last_error=None); session.save()
                     wf._save(root,project,reviews)
+                    render_path=(extra.get('remotion_render') or {}).get('path')
+                    if stage=='scene_design' and render_path:
+                        keep=[render_path]
+                        clip=wf._latest(project,'scene_clip',target)
+                        if clip and clip.get('path'):
+                            keep.append(clip['path'])
+                        prune_scene_videos(root,target,keep)
             except Exception as exc:
                 from src.shared.task_control import checkpoint
                 try:checkpoint()

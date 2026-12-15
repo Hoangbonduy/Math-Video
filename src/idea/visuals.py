@@ -20,9 +20,10 @@ VISUAL_INSTRUCTIONS = """
 KHAI BÁO TOÀN CỤC — chỉ một lần ở đầu kịch bản, trong global_visuals:
 Đó là metadata snapshot do bộ điều phối quản lý theo job, không phải nội dung kịch bản.
 Vẫn ghi đầy đủ các ràng buộc thực tế về hình học, HUD, dữ kiện và thứ tự tiết lộ.
-Scene Slicer giao ý đồ hình ảnh, không yêu cầu người dùng đã duyệt sẵn mọi đỉnh đa giác,
-đường cắt phụ hay ma trận biến đổi. Planner có trách nhiệm thiết kế các chi tiết thực thi
-còn mở trong phạm vi dữ kiện và ý đồ đã duyệt. Phân biệt lựa chọn thiết kế với đổi dữ kiện.
+Scene Slicer tự đề xuất cách dựng hình ảnh bằng Remotion phù hợp cho từng Short (đối tượng chính,
+chuyển động trực quan và mốc so sánh khi scale thay đổi lớn), không yêu cầu người dùng đã duyệt
+sẵn mọi đỉnh đa giác, đường cắt phụ hay ma trận biến đổi. Planner có trách nhiệm thiết kế các chi
+tiết thực thi còn mở trong phạm vi dữ kiện và ý đồ đã duyệt. Phân biệt lựa chọn thiết kế với đổi dữ kiện.
 Không trả thông báo từ chối, “chưa xác định” hoặc “trả về khâu lập kế hoạch” để lấp chỗ
 cho global_visuals, timeline, trạng thái cuối và tiêu chí đạt. Tiêu chí phải là kết quả
 cần đạt, không phải lời từ chối xác minh. Không thay toàn bộ hướng dẫn bằng báo lỗi.
@@ -156,8 +157,6 @@ def scene_markdown(visual):
 
 def visual_readiness(script):
     """Reject diagnostic placeholders, not intentionally hidden visual states."""
-    if 'global_visuals' not in script:
-        return dict(ready=True,issues=[])
     issues=[]
     def inspect(path,text):
         if not isinstance(text,str):
@@ -169,6 +168,11 @@ def visual_readiness(script):
         if refusal:
             issues.append(dict(field=path,owner='scene_slicer',
                 problem='Bản bàn giao chứa trạng thái từ chối/chưa hoàn tất thay cho mô tả hình ảnh.'))
+    if 'global_visuals' not in script:
+        for scene in script.get('scenes',[]):
+            sid=scene.get('scene_id','?')
+            inspect(sid+'.visual_intent',scene.get('visual_intent',''))
+        return dict(ready=not issues,issues=issues)
     for key,text in script['global_visuals'].items():
         inspect('global_visuals.'+key,text)
     for scene in script.get('scenes',[]):

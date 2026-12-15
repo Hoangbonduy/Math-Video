@@ -20,6 +20,7 @@ MATH = _object(dict(id=TEXT, expression=TEXT, variable=TEXT, start=NUM, end=NUM,
 DESIGN_SCHEMA = _object(dict(scene_id=TEXT, narration=TEXT, purpose=TEXT, duration=NUM,
     objects=array(OBJECT), timeline=array(BEAT), math=array(MATH), fallback_note=TEXT))
 ASSET_SCHEMA = _object(dict(queries=array(TEXT)))
+# Keep CODE_SCHEMA free of maxLength so Codex --output-schema accepts it; scene_contract.structure enforces the 32,000-char source cap.
 CODE_SCHEMA = _object(dict(source=TEXT, requires_design_change={'type':'boolean'}, reason=TEXT))
 DEFAULT_CONFIG = dict(render=dict(quality='l', resolution=[360,640], fps=30, timeout_seconds=300),
                       background='#0D1726', foreground='#F2F6FC', accent='#56DFC5', font='DejaVu Sans')
@@ -209,7 +210,7 @@ def design_markdown(d):
                 +f"Thời lượng: {d['duration']:.3f}s · Preview 360 × 640 · Xuất 1080 × 1920 · 30 FPS\n\n"
                 +'## Kế hoạch hình ảnh và chuyển động\n'+d['visual_strategy']+'\n\n'
                 +'\n'.join('- '+o['id']+': '+o.get('kind',o.get('role',''))+' / '+o.get('layout_role','legacy') for o in d['objects'])
-                +'\n\nMã Manim được viết trực tiếp bằng component/theme dùng chung. Xem bằng chứng render trước khi duyệt.\n')
+                +'\n\nMã Remotion được viết trực tiếp bằng component/theme dùng chung. Xem bằng chứng render trước khi duyệt.\n')
     if d.get('schema_version')==2:
         lines=['# '+d['purpose'],'','## Lời dẫn đã duyệt',d['narration'],'','## Thiết kế có quan hệ',f"Mẫu: {d['template']} · Thời lượng: {d['duration']:.3f}s",'']
         lines.extend('- '+o['id']+': '+o['kind']+' — '+o['label'] for o in d['objects'])
@@ -219,27 +220,10 @@ def design_markdown(d):
     lines=[f"# {d['scene_id']} — {d['purpose']}", '', f"Thời lượng: {d['duration']:.3f} giây", '', '## Lời đọc đã duyệt',d['narration'],'','## Bố cục']
     lines += [f"- {o['id']}: {o['kind']} — {o['label']}; vị trí ({o['x']}, {o['y']}), kích thước {o['width']} × {o['height']}; ảnh: {o['asset_id'] or 'không'}" for o in d['objects']]
     lines += ['','## Chuyển động']+[f"- {b['start']:.3f}s + {b['duration']:.3f}s: {b['object_id']} {b['action']} ({b['dx']}, {b['dy']})" for b in d['timeline']]
-    lines += ['','## Dữ liệu toán',json.dumps(d['math'],ensure_ascii=False),'','## Phương án ảnh',d['fallback_note'],'','Thiết kế được render bằng Manim thành video chuyển động để xem và duyệt. Bản dựng không tiếng sử dụng đúng video đã duyệt.']
+    lines += ['','## Dữ liệu toán',json.dumps(d['math'],ensure_ascii=False),'','## Phương án ảnh',d['fallback_note'],'','Thiết kế được render bằng Remotion thành video chuyển động để xem và duyệt. Bản dựng không tiếng sử dụng đúng video đã duyệt.']
     return '\n'.join(lines)+'\n'
 
 
 def validate_code(source, assets):
-    """Reject non-scene operations. This is a code policy, not an OS sandbox."""
-    try: tree=ast.parse(source)
-    except SyntaxError as exc: raise WorkflowError('INVALID_SCENE_CODE',str(exc)) from None
-    forbidden={'open','eval','exec','compile','getattr','setattr','delattr','globals','locals','vars','input','breakpoint','__import__','config'}
-    for node in ast.walk(tree):
-        if isinstance(node,(ast.Import,ast.ImportFrom)):
-            modules=[a.name for a in node.names] if isinstance(node,ast.Import) else [node.module or '']
-            allowed_modules = ('manim','math','numpy','manim_kit','src.scene_design.manim_kit')
-            if any(m not in allowed_modules for m in modules) or getattr(node,'level',0):
-                raise WorkflowError('INVALID_SCENE_CODE','Only manim, manim_kit, math and numpy imports are supported')
-        if isinstance(node,ast.Name) and (node.id in forbidden or node.id.startswith('__')): raise WorkflowError('INVALID_SCENE_CODE','Forbidden operation')
-        if isinstance(node,ast.Attribute) and (node.attr.startswith('_') or node.attr in ('read_text','write_text','open','system','popen','load','save','fromfile','tofile','ctypeslib','memmap','add_sound','loadtxt','savetxt','genfromtxt','savez','savez_compressed')): raise WorkflowError('INVALID_SCENE_CODE','Forbidden attribute')
-        if isinstance(node,ast.Call) and isinstance(node.func,ast.Name) and node.func.id=='ImageMobject':
-            allowed={a['path'] for a in assets}
-            if not node.args or not isinstance(node.args[0],ast.Constant) or node.args[0].value not in allowed:
-                raise WorkflowError('INVALID_SCENE_CODE','ImageMobject requires a literal approved asset path')
-    classes=[n for n in tree.body if isinstance(n,ast.ClassDef) and n.name=='GeneratedScene' and any(isinstance(b,ast.Name) and b.id=='Scene' for b in n.bases)]
-    if len(classes)!=1: raise WorkflowError('INVALID_SCENE_CODE','Expected GeneratedScene(Scene)')
-    return source
+    from src.scene_design.remotion_runtime import validate_source
+    return validate_source(source, assets)

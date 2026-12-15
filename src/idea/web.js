@@ -39,42 +39,41 @@ function renderIdea() {
   form.addEventListener('change', captureIdea);
   const content = el('section', undefined, form, 'card idea-card');
   el('h2', 'Nội dung video', content);
-  field(content, 'Chủ đề / câu hỏi mở đầu', 'textarea', draft.topic ?? state.topic, 'topic').required = true;
-  const goal = field(content, 'Ý tưởng kịch bản', 'textarea', draft.goal ?? context.script?.main_idea, 'goal');
+  field(content, 'Chủ đề video', 'textarea', draft.topic ?? state.topic, 'topic').required = true;
+  const defaultGoal = '6. Câu chốt: Đăng ký kênh Axiora để biết thêm chi tiết.';
+  const goal = field(content, 'Ý tưởng kịch bản', 'textarea', draft.goal ?? context.script?.main_idea ?? defaultGoal, 'goal');
   goal.className = 'tall';
-  goal.placeholder = 'Viết các ý theo thứ tự, mỗi dòng một ý. Dòng 5 và 6 tùy chọn độc lập; giữ số thứ tự khi bỏ dòng:\n1. Hook: câu hỏi mở đầu\n2. Xuất phát: quy tắc hoặc dữ kiện gốc\n3. Leo: các mốc tăng dần, nối ý tự nhiên\n4. Payoff: trả lời câu hỏi ở Hook\n5. Twist/câu hỏi cuối (tùy chọn): dùng câu hỏi đã cho hoặc viết câu hỏi theo nội dung dòng này; đáp án ghi trong ngoặc sẽ không được đọc\n6. Câu chốt (tùy chọn): ghi nguyên văn toàn bộ câu chốt bạn muốn, có thể gồm nhiều câu.';
+  goal.placeholder = 'Viết các ý theo thứ tự, mỗi dòng một ý. Dòng 5 và 6 tùy chọn độc lập; giữ số thứ tự khi bỏ dòng:\n1. Mở đầu: Người xem thấy hoặc nghe gì đầu tiên? Có thể là một câu hỏi, một hành động hoặc hình ảnh kết quả.\n2. Bối cảnh: Người xem cần biết gì để theo kịp video?\n3. Triển khai: Thể hiện 1–3 ý hoặc bước chính dẫn đến kết quả.\n4. Kết quả: Cho thấy lời giải, thành phẩm, kết cục hoặc điều người xem có thể áp dụng.\n5. Câu hỏi cuối (tùy chọn): Thêm khi có câu hỏi tiếp nối tự nhiên với nội dung.\n6. Câu chốt (tùy chọn): Đăng ký kênh Axiora để biết thêm chi tiết.';
   const goalGuide = el('small', undefined, goal.parentElement, 'field-guide');
-  el('span', 'Các ý đi theo thứ tự dưới đây. Dòng 5 và 6 tùy chọn độc lập; giữ số thứ tự khi bỏ dòng:', goalGuide);
+  el('span', 'Khung 6 dòng (dòng 5 và 6 tùy chọn độc lập; giữ số thứ tự khi bỏ dòng):', goalGuide);
   const goalList = el('ol', undefined, goalGuide);
-  el('li', 'Hook: câu hỏi mở đầu', goalList);
-  el('li', 'Xuất phát: quy tắc hoặc dữ kiện gốc', goalList);
-  el('li', 'Leo: các mốc tăng dần, nối ý tự nhiên', goalList);
-  el('li', 'Payoff: trả lời câu hỏi ở Hook', goalList);
-  el('li', 'Twist/câu hỏi cuối (tùy chọn): dùng câu hỏi đã cho; nếu chưa có câu hỏi hoàn chỉnh, viết theo nội dung dòng này. Không đọc hoặc hiện đáp án.', goalList);
-  el('li', 'Câu chốt (tùy chọn): giữ nguyên toàn bộ nội dung bạn nhập, kể cả nhiều câu; đặt ở cuối lời đọc.', goalList);
-  const row = el('div', undefined, content, 'field-row');
-  field(row, 'Người xem', 'input', draft.audience ?? brief.audience, 'audience');
-  const duration = field(row, 'Độ dài dự kiến', 'input', draft.duration ?? (brief.min_seconds ? brief.min_seconds + '–' + brief.max_seconds + ' giây' : '30–60 giây'), 'duration');
+  for (const [labelText, guideText] of [
+    ['Mở đầu', 'Người xem thấy hoặc nghe gì đầu tiên? Có thể là một câu hỏi, một hành động hoặc hình ảnh kết quả.'],
+    ['Bối cảnh', 'Người xem cần biết gì để theo kịp video?'],
+    ['Triển khai', 'Thể hiện 1–3 ý hoặc bước chính dẫn đến kết quả.'],
+    ['Kết quả', 'Cho thấy lời giải, thành phẩm, kết cục hoặc điều người xem có thể áp dụng.'],
+    ['Câu hỏi cuối · tùy chọn', 'Thêm khi có câu hỏi tiếp nối tự nhiên với nội dung.'],
+    ['Câu chốt · tùy chọn', 'Điền sẵn cho Axiora: “Đăng ký kênh Axiora để biết thêm chi tiết.”'],
+  ]) {
+    const item = el('li', undefined, goalList);
+    el('strong', labelText + ': ', item);
+    item.append(guideText);
+  }
+  const direction = el('section', undefined, form, 'card idea-card');
+  el('h2', 'Cấu hình video', direction);
+  field(direction, 'Người xem', 'input', draft.audience ?? brief.audience, 'audience');
+  const duration = field(direction, 'Độ dài dự kiến', 'input', draft.duration ?? (brief.min_seconds ? brief.min_seconds + '–' + brief.max_seconds + ' giây' : '30–60 giây'), 'duration');
   duration.required = true; duration.placeholder = '30–60 giây';
-  el('small', 'Thời lượng video trong 30–60 giây, gồm lời đọc và nhịp nghỉ xem hình Manim; ví dụ 30–45 giây.', duration.parentElement);
-  const expression = field(content, 'Cách thể hiện', 'select', '', 'expression');
+  el('small', 'Thời lượng video trong 30–60 giây, gồm lời đọc và nhịp nghỉ xem hình Remotion; ví dụ 30–45 giây.', duration.parentElement);
+  const expression = field(direction, 'Cách thể hiện', 'select', '', 'expression');
   for (const value of ['Hình minh họa + hoạt họa + đồ thị', 'Hoạt họa + lời dẫn', 'Đồ thị & mô hình toán']) { const option = el('option', value, expression); option.value = value; }
   expression.value = draft.expression || expression.options[0].value;
-  const direction = el('section', undefined, form, 'card idea-card');
-  el('h2', 'Định hướng hình ảnh', direction);
-  const style = field(direction, 'Cách hiện bằng Manim', 'textarea', draft.style ?? brief.requirements, 'style');
-  style.className = 'tall';
-  style.placeholder = '1. Đối tượng chính + chuyển động: là gì, biến đổi thế nào?\n2. Khi scale vỡ thì chuyển sang mốc so sánh nào?';
-  const styleGuide = el('small', undefined, style.parentElement, 'field-guide');
-  el('span', 'Gồm 2 dòng:', styleGuide);
-  const styleList = el('ol', undefined, styleGuide);
-  el('li', 'Đối tượng chính + chuyển động: là gì, biến đổi thế nào?', styleList);
-  el('li', 'Khi scale vỡ thì chuyển sang mốc so sánh nào?', styleList);
   const formats = el('fieldset', undefined, direction); formats.className = 'format-choices';
   el('legend', 'Phiên bản chính', formats);
   for (const [value, text] of [['landscape', 'YouTube · video ngang'], ['portrait', 'Facebook · video dọc']]) {
     const choice = el('label', undefined, formats, 'radio-choice'); const radio = el('input', undefined, choice); radio.type = 'radio'; radio.name = 'format'; radio.value = value; radio.checked = (draft.format || (context.render?.resolution?.[0] < context.render?.resolution?.[1] ? 'portrait' : 'landscape')) === value; el('span', text, choice);
   }
+  el('small', 'Bước kịch bản chỉ chốt lời đọc và ý đồ ngắn gọn từng cảnh; cách dựng Remotion chi tiết do bước Thiết kế cảnh tự bố trí.', direction);
   const bottom = el('div', undefined, $('idea-page'), 'idea-bottom');
   el('small', 'Nhập ý tưởng rồi tạo kịch bản. Sau khi duyệt, mở Thiết kế cảnh để tạo và kiểm tra cảnh đầu tiên. Mỗi lần tạo sẽ lưu một phiên bản riêng.', bottom);
   const start = button(bottom, state.artifacts.some(a => a.stage === 'script') ? 'Tạo kịch bản mới từ ý tưởng →' : 'Tạo kịch bản từ ý tưởng →', startIdea, 'primary');
@@ -122,6 +121,8 @@ function renderScript() {
     if (!workflowBusy && state.generation?.status === 'failed' && state.generation.last_error) {
       if ((state.ai_backend === 'codex') && state.generation.billing_source !== state.ai_backend + '_subscription')
         el('p', 'Lỗi của lượt tạo trước. Thử lại sẽ dùng nguồn AI đang chọn.', panel, 'feedback-help');
+      if (/GUIDELINE_CHANGED/.test(state.generation.last_error))
+        el('p', 'Guideline đã cập nhật. Bấm thử lại để tạo lượt mới theo luật hiện tại; lịch sử lượt cũ vẫn được giữ.', panel, 'feedback-help');
       el('pre', state.generation.last_error, panel);
       if (/CODEX_(USAGE_LIMIT|LOGIN_REQUIRED|MODEL_UNAVAILABLE)/.test(state.generation.last_error)) button(panel,'Đăng nhập / đổi tài khoản AI',openCodexAccount);
     }
@@ -192,11 +193,11 @@ function renderScript() {
       };
 
       const visField = el('label', undefined, editBox, 'field');
-      el('span', 'Hình ảnh: kế thừa & thay đổi, timeline, tiêu chí đạt', visField);
+      el('span', 'Ý đồ hình ảnh', visField);
       const visArea = el('textarea', undefined, visField, 'script-edit-visual');
       visArea.id = 'edit-visual-' + scene.scene_id;
       visArea.value = currentDraft.visual_intent ?? scene.visual_intent;
-      visArea.placeholder = '1. Kế thừa & thay đổi\nKế thừa: …\nThay đổi: …\n2. Timeline hình ảnh\n- Mốc cục bộ/lời đọc/sự kiện → Đối tượng/nhóm → Thao tác + thông số/đích đến → Chữ, số nguyên văn và điểm nhấn → Kết quả\nKết cảnh: …\n3. Tiêu chí đạt\n- Kết quả cần kiểm tra\n- Điều kiện về ý nghĩa, thứ tự hoặc thời điểm tiết lộ';
+      visArea.placeholder = 'Mô tả ngắn gọn ý đồ trực quan của cảnh (1–2 câu): người xem cần thấy gì để hiểu lời đọc? Cách dựng Remotion chi tiết do bước Thiết kế cảnh tự bố trí.';
       visArea.oninput = () => {
         const d = scriptDrafts.get(draftKey) || { narration: scene.narration, visual_intent: scene.visual_intent };
         d.visual_intent = visArea.value;

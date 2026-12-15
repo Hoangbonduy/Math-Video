@@ -24,7 +24,7 @@ class PhaseSpecificChecks(unittest.TestCase):
         for minimum, maximum, expected in ((30, 60, 75), (45, 60, 81), (30, 35, 75)):
             brief = normalize_brief(dict(min_seconds=minimum, max_seconds=maximum))
             budget = narration_budget(brief)
-            self.assertEqual(budget, dict(min_units=expected, max_units=int(maximum * 3.5)))
+            self.assertEqual(budget, dict(min_units=expected, max_units=int(maximum * brief['read_units_per_second'])))
             for messages in (writing_messages('Giấy', brief, sources()),
                              narration_messages('Giấy', brief, sources()),
                              critic_messages('Giấy', brief, draft_fixture())):
@@ -38,17 +38,19 @@ class PhaseSpecificChecks(unittest.TestCase):
             brief = normalize_brief(dict(min_seconds=minimum, max_seconds=60))
             duration = validate_script(script, sources(), brief)
             self.assertEqual(duration['whitespace_units'], 95)
-            self.assertAlmostEqual(duration['estimated_seconds'], 95 / 3.5)
-            self.assertAlmostEqual(duration['visual_pause_seconds'], minimum - 95 / 3.5)
+            self.assertAlmostEqual(duration['estimated_seconds'], 95 / brief['read_units_per_second'])
+            self.assertAlmostEqual(duration['visual_pause_seconds'], minimum - 95 / brief['read_units_per_second'])
             self.assertEqual(duration['estimated_video_seconds'], minimum)
 
     def test_minimum_and_maximum_are_still_enforced(self):
         script = script_fixture()
         script['scenes'] = script['scenes'][:1]
-        for count in (74, 211):
+        brief = brief_fixture()
+        budget = narration_budget(brief)
+        for count in (budget['min_units'] - 1, budget['max_units'] + 1):
             script['scenes'][0]['narration'] = ' '.join(['tiếng'] * count)
             with self.assertRaisesRegex(store.WorkflowError, 'narration budget'):
-                validate_script(script, sources(), brief_fixture())
+                validate_script(script, sources(), brief)
 
     def test_user_mathematical_premise_can_cite_the_original_idea(self):
         brief = brief_fixture()

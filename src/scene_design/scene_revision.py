@@ -112,9 +112,11 @@ def _session(root,revision,phase,sid,retry):
         if (directory/'job.json').exists(): job=store.read_json(directory/'job.json')
         elif any(directory.iterdir()): raise WorkflowError('STATE_MISSING','C6 job ledger is missing')
         else:
-            job=dict(job_id=job_id,input=dict(stage=phase,scene_id=sid,revision_id=revision['id'],model=get_model()),calls=[],status='working',created_at=_now())
+            job=dict(job_id=job_id,input=dict(stage=phase,scene_id=sid,revision_id=revision['id'],render_engine='remotion',model=get_model()),calls=[],status='working',created_at=_now())
             store.atomic_write(directory/'job.json',job)
         index['jobs'].append(path); store.atomic_write(root/sg.BASE/'ledger.json',index)
+    if job['input'].get('render_engine')!='remotion':
+        raise WorkflowError('DESIGN_CHANGE_REQUIRED','Lượt sửa Manim cũ cần được hủy và tạo lượt sửa mới bằng Remotion.')
     if job['input']['model']!=get_model(): raise WorkflowError('MODEL_MISMATCH','Restore the model of the unfinished revision')
     other=sum(_used(j) for j in sg._jobs(root) if j['job_id']!=job_id)
     selected=retry if any(c['call_id']==retry for c in job['calls']) else None
@@ -316,14 +318,23 @@ def resume_revision(project_dir,revision_id,*,retry_uncertain=None):
                     if sid in r['designs']: continue
                     session=_session(root,r,'revision_design',sid,retry_uncertain)
                     context=_context(root,p,reviews,r,sid)
+                    from src.preview.video_export import prepare_scene_audio
+                    from src.scene_design.scene_theme import FPS
+                    timing = session.job.get('narration_timing')
+                    if not timing:
+                        timing = prepare_scene_audio(root, context['scene'], FPS,
+                            is_last=sid == p['scene_ids'][-1])
+                        session.job['narration_timing'] = timing
+                        session.save()
+                    context.update(target_seconds=timing['target_seconds'],narration_timing=timing)
                     if r['designs'] and any(key.startswith('assets/') for key in r['plan']['resources']):
                         first=next(iter(r['designs'].values()))
                         context['shared_assets']=store.read_json(Path(first['review_path']).parent/'assets.json')
                     source,extra=sg._design(root,session.directory,session,context)
                     session.job['status']='complete'; session.save()
                     paths=[x for x in session.directory.rglob('*') if x.is_file() and x.name!='job.json']
-                    if extra.get('manim_render'):
-                        paths.extend(root/extra['manim_render'][key] for key in ('path','code_path','log_path','metadata_path'))
+                    if extra.get('remotion_render'):
+                        paths.extend(root/extra['remotion_render'][key] for key in ('path','code_path','log_path','metadata_path'))
                     assets=store.read_json(session.directory/'assets.json')
                     paths.extend(root/ref['path'] for ref in r['resource_versions'] if sid in ref['scenes'])
                     for a in assets['assets']: paths.extend([root/a['path'],root/a['evidence_path']])
@@ -339,7 +350,7 @@ def resume_revision(project_dir,revision_id,*,retry_uncertain=None):
                 wf._verify(root,design)
                 directory=Path(design['review_path']).parent
                 context.update(approved_design=store.read_json(root/design['path']),data=store.read_json(directory/'data.json'),assets=store.read_json(directory/'assets.json'))
-                if design.get('manim_render') and sid in r['designs']:
+                if design.get('remotion_render') and sid in r['designs']:
                     context.update(design_artifact=design,reuse_approved_render=True)
                 source,extra=sg._clip(root,session.directory,session,context)
                 session.job['status']='complete'; session.save()
@@ -395,4 +406,6 @@ def _context(root,p,reviews,r,sid):
     story_path=(previous or baseline['scene_design']).get('storyboard_path')
     if story_path: context['previous_storyboard']=store.read_json(store.project_path(root,story_path))
     if baseline['scene_clip']: context['previous_code']=(root/baseline['scene_clip']['code_path']).read_text()
+    if sid in r.get('designs', {}):
+        context['target_seconds'] = store.read_json(root/r['designs'][sid]['path'])['duration']
     return context

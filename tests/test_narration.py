@@ -96,15 +96,20 @@ class NarrationTests(WorkflowCase):
         script['scenes'][2]['narration'] = 'Nó đã cao tới 107.000 mét.'
         validate_editorial(script)
 
-    def test_filler_repeated_sentences_and_too_many_sentences_are_rejected(self):
+    def test_filler_and_repeated_sentences_are_rejected(self):
         for text in ('Hãy xem điều gì xảy ra.', 'Cùng tìm hiểu nhé!',
                      'Như bạn thấy trên màn hình, nó lớn lên.',
-                     short_script()['scenes'][1]['narration'],
-                     'Ban đầu rất nhỏ. Rồi nó lớn lên. Sau đó to hơn nữa.'):
+                     short_script()['scenes'][1]['narration']):
             with self.subTest(text=text):
                 script = short_script(); script['scenes'][3]['narration'] = text
                 with self.assertRaisesRegex(WorkflowError, 'Biên tập lời đọc'):
                     validate_editorial(script)
+
+    def test_coherent_scene_can_have_more_than_two_sentences(self):
+        script = short_script()
+        script['scenes'][3]['narration'] = 'Ban đầu rất nhỏ. Rồi nó lớn lên. Sau đó to hơn nữa.'
+        script['scenes'][-1]['narration'] = 'Ngoài đời, giấy sẽ kẹt cứng sau vài lần gấp.'
+        validate_editorial(script)
 
     def test_follow_is_optional_short_and_separate_from_caveat(self):
         for text in ('Đây là mô hình giả định, follow Axiora nhé.', 'Follow Axiora để biết thêm thật nhiều chi tiết.'):
