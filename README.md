@@ -2,6 +2,8 @@
 
 Math-Video tạo video bằng AI, sử dụng React và Remotion để dựng các cảnh, Codex cho việc code tạo video. Bạn có thể tạo và duyệt kịch bản, tạo từng cảnh, rồi xuất video có lời đọc, nhạc nền và phụ đề.
 
+Dự án hiện được sử dụng để sản xuất video cho kênh [Axiora](https://www.youtube.com/@Axiora-sc), kênh đã đạt hơn 3.000 lượt xem.
+
 ## Cài đặt trong WSL
 
 Cần Conda và Codex CLI đã đăng nhập. Kết nối Internet để tải phụ thuộc và tạo lời đọc bằng Edge TTS.
