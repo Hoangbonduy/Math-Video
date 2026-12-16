@@ -63,8 +63,8 @@ function renderIdea() {
   el('h2', 'Cấu hình video', direction);
   field(direction, 'Người xem', 'input', draft.audience ?? brief.audience, 'audience');
   const duration = field(direction, 'Độ dài dự kiến', 'input', draft.duration ?? (brief.min_seconds ? brief.min_seconds + '–' + brief.max_seconds + ' giây' : '30–60 giây'), 'duration');
-  duration.required = true; duration.placeholder = '30–60 giây';
-  el('small', 'Thời lượng video trong 30–60 giây, gồm lời đọc và nhịp nghỉ xem hình Remotion; ví dụ 30–45 giây.', duration.parentElement);
+  duration.required = true; duration.placeholder = '25–60 giây';
+  el('small', 'Thời lượng video trong 25–60 giây, gồm lời đọc và nhịp nghỉ xem hình Remotion; ví dụ 25–35 giây.', duration.parentElement);
   const expression = field(direction, 'Cách thể hiện', 'select', '', 'expression');
   for (const value of ['Hình minh họa + hoạt họa + đồ thị', 'Hoạt họa + lời dẫn', 'Đồ thị & mô hình toán']) { const option = el('option', value, expression); option.value = value; }
   expression.value = draft.expression || expression.options[0].value;
@@ -131,9 +131,12 @@ function renderScript() {
   }
   const review = reviewFor(artifact);
   el('p', 'Tạo xong: ' + dateTime(artifact.created_at) + ' · Đã lưu trên máy', panel, 'muted');
+  const judge = context.judge || artifact.judge;
+  const judgeText = (judge && typeof judge.naturalness_score === 'number' && typeof judge.clarity_score === 'number')
+    ? (' · Tự nhiên ' + judge.naturalness_score + '% · Dễ hiểu ' + judge.clarity_score + '%') : '';
   if (!scriptExpanded) {
     el('h3', context.script?.title || state.topic, panel);
-    el('p', artifact.version + ' · ' + label(review?.status), panel, 'muted');
+    el('p', artifact.version + ' · ' + label(review?.status) + judgeText, panel, 'muted');
     const actions = el('div', undefined, panel, 'actions');
     button(actions, 'Mở kịch bản hiện tại', showCurrentScript, 'primary');
     button(actions, 'Xem lịch sử (' + scriptHistory.items.length + ')', () => navigate('history'));
@@ -155,7 +158,13 @@ function renderScript() {
     }, 'text-button');
   }
   badge(panel, review?.status);
-  el('p', artifact.version + (context.duration_estimate?.estimated_seconds ? ' · Ước tính ' + context.duration_estimate.estimated_seconds.toFixed(1) + ' giây' : ''), panel, 'muted');
+  el('p', artifact.version + (context.duration_estimate?.estimated_seconds ? ' · Ước tính ' + context.duration_estimate.estimated_seconds.toFixed(1) + ' giây' : '') + judgeText, panel, 'muted');
+  if (judge && typeof judge.naturalness_score === 'number' && typeof judge.clarity_score === 'number') {
+    const revNote = judge.revisions ? (' · sau ' + judge.revisions + ' lượt sửa') : '';
+    const scoreLine = 'Đánh giá người xem mới (' + (judge.model || 'gpt-6.1-sol') + '): Độ tự nhiên ' + judge.naturalness_score + '% · Độ dễ hiểu ' + judge.clarity_score + '%' + revNote;
+    el('p', scoreLine, panel, 'muted');
+    if (judge.summary) el('p', 'Nhận xét Judge: ' + judge.summary, panel, 'muted');
+  }
   if (context.script?.title) el('h3', context.script.title, panel);
   if (context.script?.main_idea) el('p', context.script.main_idea, panel);
   renderGlobalVisuals(panel, context.script);

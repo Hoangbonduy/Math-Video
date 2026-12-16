@@ -51,7 +51,7 @@ class Session:
         self.save()
         return response
 
-    def call(self, phase, messages, *, schema=None, search=False, client=None, pricing=None):
+    def call(self, phase, messages, *, schema=None, search=False, client=None, pricing=None, model=None, reasoning_effort=None):
         from src.shared.task_control import checkpoint
         checkpoint()
         call_client = client or self.client
@@ -93,9 +93,17 @@ class Session:
             self.job["pricing"].update(self.client.search_pricing())
             self.save()
         payload = call_client.payload(messages, call_pricing or self.job["pricing"], schema=schema, search=search)
+        if model:
+            payload['model'] = model
+        if reasoning_effort:
+            payload['reasoning_effort'] = reasoning_effort
         entry = dict(call_id=uuid.uuid4().hex,phase=phase,status='in_flight',search=search,
                      started_at=_now(),reserved_cost_usd=0,actual_cost_usd=None,
                      billing_source=call_client.billing_source)
+        if model:
+            entry['requested_model'] = model
+        if reasoning_effort:
+            entry['reasoning_effort'] = reasoning_effort
         payload['_execution']=dict(directory=str(self.directory),call_id=entry['call_id'],phase=phase)
         self.job["calls"].append(entry)
         previous.append(entry)

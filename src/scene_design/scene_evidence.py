@@ -2,6 +2,7 @@
 import copy
 import hashlib
 import json
+import re
 from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 from src.shared import _workflow_store as store
@@ -119,11 +120,43 @@ def collect_frames(root, work, ref, metadata, frame_budget=180, *, extract_frame
     return frames, contact_sheets, spans, complete
 
 
+def _filter_transient_layout_issues(issues, min_duration_s=0.15):
+    """Separate short non-clipping layout transition blips from blocking issues."""
+    blocking_issues, transient_warnings = [], []
+    span_re = re.compile(r't=(\d+(?:\.\d+)?)s\.\.(\d+(?:\.\d+)?)s')
+    for item in issues:
+        if not isinstance(item, dict):
+            blocking_issues.append(item)
+            continue
+        problem = str(item.get('problem', '') or '')
+        lower = problem.lower()
+        if item.get('category') == 'layout' and 'clipped' not in lower and 'overflow' not in lower:
+            duration = None
+            match = span_re.search(problem)
+            if match:
+                duration = float(match.group(2)) - float(match.group(1))
+            if duration is None and item.get('start_time') is not None and item.get('end_time') is not None:
+                try:
+                    duration = float(item['end_time']) - float(item['start_time'])
+                except (TypeError, ValueError):
+                    duration = None
+            if duration is None and item.get('duration_seconds') is not None:
+                try:
+                    duration = float(item['duration_seconds'])
+                except (TypeError, ValueError):
+                    duration = None
+            if duration is not None and 0 <= duration <= min_duration_s:
+                transient_warnings.append(item)
+                continue
+        blocking_issues.append(item)
+    return blocking_issues, transient_warnings
+
+
 def build_checks(ref,metadata,design,spans=None,complete=True):
     telemetry=metadata['video'].get('layout_telemetry',{})
     # Measurements are feedback for the reviewer, never a hidden planning gate.
-    issues=copy.deepcopy(telemetry.get('issues',[]))
-    motion=dict(passed=not issues,issues=issues,checked_frames=telemetry.get('checked_frames',0),
+    issues,warnings=_filter_transient_layout_issues(copy.deepcopy(telemetry.get('issues',[])))
+    motion=dict(passed=not issues,issues=issues,warnings=warnings,checked_frames=telemetry.get('checked_frames',0),
         visual_candidates=telemetry.get('candidates',[]),motion_events=telemetry.get('events',[]))
     render=dict(passed=True,issues=[],video=ref['video'],layout_checks=motion,
         target_duration_seconds=design['duration'],duration_tolerance_seconds=2/scene_theme.FPS,

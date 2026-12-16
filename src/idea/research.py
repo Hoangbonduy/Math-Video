@@ -9,13 +9,20 @@ import json
 from pathlib import Path
 import re
 import socket
-from urllib.parse import urlsplit, urljoin, urlunsplit
+from urllib.error import URLError
+from urllib.parse import quote, urlencode, urlsplit, urljoin, urlunsplit
+import urllib.request
 
 from src.shared._workflow_store import WorkflowError, atomic_write, read_json
 from src.shared.ai_utils import response_text
 
 MAX_BYTES = 2_000_000
 MAX_TEXT = 20_000
+MAX_SOURCES = 2
+_WIKIPEDIA_ENDPOINTS = (
+    ("https://en.wikipedia.org/w/api.php", "https://en.wikipedia.org/wiki/"),
+    ("https://vi.wikipedia.org/w/api.php", "https://vi.wikipedia.org/wiki/"),
+)
 
 
 class PageText(HTMLParser):
@@ -130,23 +137,158 @@ def citations(response):
             activity = search_activity(events)
         except (OSError, ValueError, TypeError) as exc:
             raise WorkflowError('RESEARCH_UNVERIFIED', 'Không đọc được trace tìm kiếm Codex đã lưu.') from exc
-    if (response.get('usage',{}).get('billing_source')!='codex_subscription'
-            or not activity.get('search_performed') or type(activity.get('search_count')) is not int
-            or not 1<=activity['search_count']<=2):
-        raise WorkflowError('RESEARCH_UNVERIFIED','Codex search requires completed search events and 1..2 queries.')
+    if response.get('usage',{}).get('billing_source') != 'codex_subscription':
+        raise WorkflowError('RESEARCH_UNVERIFIED', 'Research response must come from the configured Codex subscription.')
+    # A completed model response may suggest URLs without live search events.
+    # These remain candidates until collect_sources fetches readable HTML.
+    discovery = ('codex_search_candidate' if activity.get('search_performed')
+                 else 'codex_url_candidate')
     found=[];seen=set()
     for source in trace.get('sources',[]):
         if not isinstance(source,dict):continue
         url=source.get('url');excerpt=source.get('excerpt')
         if isinstance(url,str) and url not in seen and isinstance(excerpt,str) and excerpt.strip():
-            found.append(dict(url=url,title=source.get('title',''),search_excerpt=excerpt,discovery='codex_search_candidate'))
+            found.append(dict(url=url,title=source.get('title',''),search_excerpt=excerpt,discovery=discovery))
             seen.add(url)
     if not found:
         raise WorkflowError('RESEARCH_UNVERIFIED','Codex returned no independently verifiable source candidates.')
     return found[:10]
 
 
-def collect_sources(job_dir, response, *, fetcher=None, previous=None, exclude_urls=()):
+def _wiki_get_json(api_url, params, timeout):
+    request = urllib.request.Request(
+        f"{api_url}?{urlencode(params)}",
+        headers={"User-Agent": "MathVideoResearch/1.0"},
+    )
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+_STOPWORDS = frozenset({
+    "tại", "sao", "vì", "là", "gì", "như", "thế", "nào", "có", "thể", "lại",
+    "của", "và", "hoặc", "trong", "cho", "với", "khi", "một", "những", "các",
+    "này", "đó", "thì", "mà", "để", "không", "được", "bị", "về", "ra", "vào",
+    "the", "and", "for", "why", "how", "what", "is", "are", "of", "in", "to",
+})
+
+
+def _wiki_queries_and_keywords(topic):
+    raw = (topic or "").strip()
+    paren_parts = [part.strip() for part in re.findall(r"\(([^()]{3,80})\)", raw) if part.strip()]
+    main = re.sub(r"\([^()]*\)", " ", raw)
+    cleaned_main = " ".join(re.findall(r"[^\W_]+", main))
+    all_words = [w.lower() for w in re.findall(r"[^\W_]+", raw)]
+    keywords = []
+    seen_kw = set()
+    for w in all_words:
+        if len(w) >= 2 and w not in _STOPWORDS and w not in seen_kw:
+            keywords.append(w)
+            seen_kw.add(w)
+    queries = []
+    for candidate in paren_parts + [" ".join(keywords), cleaned_main]:
+        q = " ".join(candidate.split())
+        if len(q) >= 3 and q.lower() not in {x.lower() for x in queries}:
+            queries.append(q)
+    return queries[:3], keywords
+
+
+def _is_wiki_relevant(title, text, keywords):
+    if not keywords:
+        return True
+    haystack = f"{title} {text[:1200]}".lower()
+    hits = sum(1 for kw in keywords if re.search(rf"(?<!\w){re.escape(kw)}(?!\w)", haystack))
+    required = len(keywords) if len(keywords) <= 2 else max(2, (len(keywords) + 1) // 2)
+    return hits >= required
+
+
+def search_wikipedia(topic, brief=None, *, max_sources=MAX_SOURCES, timeout=5):
+    """Fetch bounded, topic-relevant Wikipedia plain-text extracts via Action API without LLM tokens."""
+    queries, keywords = _wiki_queries_and_keywords(topic if isinstance(topic, str) else "")
+    if not queries or max_sources <= 0:
+        return []
+    has_vi = bool(re.search(r"[^\x00-\x7f]", topic or ""))
+    endpoints = (_WIKIPEDIA_ENDPOINTS[1], _WIKIPEDIA_ENDPOINTS[0]) if has_vi else _WIKIPEDIA_ENDPOINTS
+    for api_url, wiki_base in endpoints:
+        for query in queries:
+            try:
+                search_data = _wiki_get_json(
+                    api_url,
+                    dict(action="query", list="search", srsearch=query, srlimit=3, format="json", utf8=1),
+                    timeout,
+                )
+                hits = search_data.get("query", {}).get("search", [])
+                titles = [item["title"] for item in hits[:3] if isinstance(item, dict) and item.get("title")]
+                if not titles:
+                    continue
+                extract_data = _wiki_get_json(
+                    api_url,
+                    dict(
+                        action="query",
+                        prop="extracts|info",
+                        inprop="url",
+                        explaintext=1,
+                        exchars=4000,
+                        redirects=1,
+                        titles="|".join(titles),
+                        format="json",
+                        utf8=1,
+                    ),
+                    timeout,
+                )
+            except (OSError, URLError, http.client.HTTPException, ValueError, TypeError, KeyError, TimeoutError):
+                return []
+            pages = extract_data.get("query", {}).get("pages", {})
+            if not isinstance(pages, dict):
+                continue
+            by_title = {
+                page.get("title"): page
+                for page in pages.values()
+                if isinstance(page, dict) and page.get("title")
+            }
+            ordered = []
+            seen_ids = set()
+            for title in titles:
+                page = by_title.get(title)
+                if page and id(page) not in seen_ids:
+                    ordered.append(page)
+                    seen_ids.add(id(page))
+            for page in pages.values():
+                if isinstance(page, dict) and id(page) not in seen_ids:
+                    ordered.append(page)
+                    seen_ids.add(id(page))
+            sources = []
+            for page in ordered:
+                if len(sources) >= max_sources or "missing" in page:
+                    break
+                raw_extract = page.get("extract") or ""
+                text = " ".join(raw_extract.split())[:MAX_TEXT]
+                if len(text) < 120:
+                    continue
+                title = (page.get("title") or "").strip()
+                if not _is_wiki_relevant(title, text, keywords):
+                    continue
+                page_url = page.get("fullurl") or page.get("canonicalurl") or (
+                    wiki_base + quote(title.replace(" ", "_"))
+                )
+                sources.append(dict(
+                    source_id=f"source_{len(sources) + 1:02}",
+                    url=page_url,
+                    final_url=page_url,
+                    title=title,
+                    text=text,
+                    sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                    raw_sha256=hashlib.sha256(raw_extract.encode("utf-8")).hexdigest(),
+                    truncated=len(raw_extract) >= 3950 or len(text) >= MAX_TEXT,
+                    retrieved_at=datetime.now(timezone.utc).isoformat(),
+                    status="success",
+                    discovery="wikipedia_api",
+                ))
+            if sources:
+                return sources
+    return []
+
+
+def collect_sources(job_dir, response, *, fetcher=None, previous=None, exclude_urls=(), max_sources=MAX_SOURCES, min_sources=2):
     fetcher = fetcher or fetch_html
     sources = []
     for source in previous or []:
@@ -156,7 +298,7 @@ def collect_sources(job_dir, response, *, fetcher=None, previous=None, exclude_u
     attempts_dir.mkdir(exist_ok=True)
     attempts = []
     for index, candidate in enumerate(citations(response)):
-        if len(sources) >= 4:
+        if len(sources) >= max_sources:
             break
         if candidate["url"] in {s["url"] for s in sources} or candidate["url"] in exclude_urls:
             continue
@@ -189,6 +331,8 @@ def collect_sources(job_dir, response, *, fetcher=None, previous=None, exclude_u
     for index, item in enumerate(sources):
         item["source_id"] = f"source_{index + 1:02}"
     atomic_write(job_dir / "source_attempts.json", attempts)
-    if len(sources) < 2:
-        raise WorkflowError("RESEARCH_INSUFFICIENT", "Need at least two successfully read HTML sources")
+    if len(sources) < min_sources:
+        msg = ("Need at least two successfully read HTML sources" if min_sources == 2
+               else f"Need at least {min_sources} successfully read HTML sources")
+        raise WorkflowError("RESEARCH_INSUFFICIENT", msg)
     return sources

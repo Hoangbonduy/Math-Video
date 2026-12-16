@@ -42,6 +42,7 @@ def check_schema(value, schema, path="result"):
     valid = ((kind == "object" and isinstance(value, dict)) or
              (kind == "array" and isinstance(value, list)) or
              (kind == "string" and isinstance(value, str)) or
+             (kind == "integer" and type(value) is int) or
              (kind == "boolean" and type(value) is bool))
     if not valid:
         raise WorkflowError("INVALID_SCRIPT", f"{path} must be {kind}")
@@ -57,12 +58,25 @@ def check_schema(value, schema, path="result"):
             check_schema(item, schema["items"], f"{path}[{index}]")
     elif kind == "string" and not value.strip():
         raise WorkflowError("INVALID_SCRIPT", f"{path} must be nonempty")
+    elif kind == "integer":
+        if "minimum" in schema and value < schema["minimum"]:
+            raise WorkflowError("INVALID_SCRIPT", f"{path} must be >= {schema['minimum']}")
+        if "maximum" in schema and value > schema["maximum"]:
+            raise WorkflowError("INVALID_SCRIPT", f"{path} must be <= {schema['maximum']}")
 
 
-def align_evidence_spacing(script, sources, *, schema=SCRIPT_SCHEMA):
+def align_evidence_spacing(script, sources, *, schema=SCRIPT_SCHEMA, brief=None, extra_sources=None):
     """Restore source spacing and sentence-initial case; never substitute words."""
     check_schema(script, schema)
     source_map = {source['source_id']: source['text'] for source in sources}
+    for source in extra_sources or ():
+        if source and source.get('source_id'):
+            source_map[source['source_id']] = source['text']
+    if brief:
+        from src.idea.guidelines import user_idea_source
+        idea_source = user_idea_source(brief)
+        if idea_source:
+            source_map[idea_source['source_id']] = idea_source['text']
     for claim in script['claims']:
         for ref in claim['evidence']:
             text = source_map.get(ref['source_id'], '')
@@ -161,7 +175,7 @@ def validate_script(script, sources, brief):
                 estimated_video_seconds=max(brief['min_seconds'], seconds))
 
 
-SOURCE_PROMPT_BYTES = 4000
+SOURCE_PROMPT_BYTES = 1500
 
 
 def prompt_sources(topic, brief, sources):
@@ -194,11 +208,14 @@ def prompt_sources(topic, brief, sources):
 
 
 def writing_messages(topic, brief, sources, *, previous=None, feedback=None, guidelines_text=None):
-    from src.idea.guidelines import extract_goal_info, load_guidelines, user_idea_source
+    from src.idea.guidelines import compact_brief, extract_goal_info, load_guidelines, user_idea_source
 
     if guidelines_text is None:
         guidelines_text, _ = load_guidelines()
-    context = dict(topic=topic, brief=brief, structured_goal=extract_goal_info(brief),
+    structured_goal = extract_goal_info(brief)
+    has_structured_goal = bool(structured_goal.get('raw_lines') or isinstance(brief.get('structured_goal'), dict))
+    context = dict(topic=topic, brief=compact_brief(brief) if has_structured_goal else brief,
+                   structured_goal=structured_goal,
                    sources=prompt_sources(topic, brief, sources), user_idea_source=user_idea_source(brief),
                    previous_script=previous,
                    feedback=feedback,
@@ -207,17 +224,10 @@ def writing_messages(topic, brief, sources, *, previous=None, feedback=None, gui
         "Bạn viết kịch bản YouTube Shorts toán học tiếng Việt cho kênh Axiora, hình ảnh bằng Remotion.\n"
         "Tuân thủ GUIDELINE đang áp dụng:\n\n" + guidelines_text + "\n\n"
         "RÀNG BUỘC KỸ THUẬT:\n"
-        "Tập trung đúng một hiện tượng, một câu hỏi chính và một kết quả có thể minh họa; "
-        "mở đầu ngay ở frame 0 bằng lựa chọn đối lập, con số có căn cứ hoặc trải nghiệm quen thuộc (tránh câu đệm mở đầu hay thuật ngữ quá sớm), "
-        "có chi tiết phản trực giác giữ chân ở giây 5–8 và trả lời rõ câu hỏi mở đầu kèm điều kiện áp dụng cần thiết. "
-        "Tổng số tiếng lời đọc, tính cả câu chốt, phải nằm trong narration_budget, đếm theo khoảng trắng. "
-        "Giữ lời đọc phù hợp narration_budget (hướng tới 30–35 giây khi brief cho phép); thời gian còn lại dành cho nhịp nghỉ và hình ảnh Remotion. "
-        "Không bôi chữ để lời đọc kéo đủ min_seconds hoặc max_seconds; cắt lời dẫn thừa và ý lặp trước khi nghĩ tới đọc nhanh. "
+        "Tổng số tiếng lời đọc, tính cả câu chốt, phải nằm trong narration_budget, đếm theo khoảng trắng; "
+        "không bôi chữ để kéo đủ min_seconds hoặc max_seconds, phần thời gian còn lại dành cho nhịp nghỉ và hình ảnh Remotion. "
         "Chỉ phát biểu khoa học nền tảng lấy từ tài liệu đã xác minh trong sources mới bắt buộc claims với quote nguyên văn từ sources; "
-        "đưa mô hình/nghiên cứu đã xác minh (tác giả, năm, nơi công bố) vào đúng lúc giải thích cơ chế, không đưa quá sớm ở hook. "
-        "Loại mọi khẳng định chưa xác minh khỏi lời đọc; nếu có điểm cần rà soát thêm trong ghi chú nháp hoặc mô tả phát biểu, đánh dấu rõ [CẦN KIỂM CHỨNG]. "
-        "Các con số/mốc toán học do người dùng cung cấp trong các dòng Ý tưởng là dữ kiện gốc hợp lệ: "
-        "giữ đúng các mốc ở dòng 3 và dòng 5, không xóa bỏ hoặc báo thiếu nguồn báo chí. "
+        "tránh chèn tên tạp chí hay trích dẫn tiếng Anh dài vào lời đọc khi thẻ nguồn trên hình đã hiển thị. "
         "Câu hỏi tương tác không cần trích dẫn nguồn. Nếu đưa dữ kiện toán học người dùng vào claims, "
         "dùng source_id=user_idea và quote chép nguyên văn từ user_idea_source.text. "
         "Không bịa nguồn, URL hoặc dùng dữ kiện ngoài sources/ý tưởng. "
@@ -302,14 +312,21 @@ def _verification_notes(script, sources, verified_sources):
     return lines
 
 
-def markdown(script, sources, duration):
+def markdown(script, sources, duration, judge=None):
     lines = [f"# {script['title']}", "", f"Ý chính: {script['main_idea']}", "",
-             f"Thời lượng ƯỚC TÍNH: {duration['estimated_seconds']:.1f} giây; chưa phải số đo đọc thử.",
-             "", "## Lời đọc", "", duration["narration"], "", "## Các cảnh và ý tưởng minh họa", ""]
+             f"Thời lượng ƯỚC TÍNH: {duration['estimated_seconds']:.1f} giây; chưa phải số đo đọc thử."]
     if duration.get('visual_pause_seconds', 0) > 0:
         lines[4] = (f"Lời đọc ƯỚC TÍNH: {duration['estimated_seconds']:.1f} giây; "
                     f"nhịp nghỉ xem hình: ít nhất {duration['visual_pause_seconds']:.1f} giây; "
                     f"video dự kiến {duration['estimated_video_seconds']:.1f} giây. Chưa phải số đo đọc thử.")
+    if isinstance(judge, dict) and 'naturalness_score' in judge and 'clarity_score' in judge:
+        revs = judge.get('revisions') or 0
+        rev_note = f" · sau {revs} lượt sửa" if revs else ""
+        lines.append(
+            f"Điểm đánh giá ({judge.get('model', 'gpt-6.1-sol')}): "
+            f"Độ tự nhiên {judge['naturalness_score']}% · Độ dễ hiểu {judge['clarity_score']}%{rev_note}."
+        )
+    lines += ["", "## Lời đọc", "", duration["narration"], "", "## Các cảnh và ý tưởng minh họa", ""]
     from src.idea.visuals import global_markdown, scene_markdown
     heading = lines.index('## Lời đọc')
     lines[heading:heading] = global_markdown(script)

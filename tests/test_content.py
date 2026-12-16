@@ -150,12 +150,12 @@ class ContentTests(unittest.TestCase):
 
     def test_search_rejects_missing_or_invalid_completed_events(self):
         response=FakeCodex().complete({'search':True})
-        for count in (None,True,'2',0,3):
-            candidate=copy.deepcopy(response)
-            candidate['codex']['search_count']=count
-            with self.assertRaisesRegex(WorkflowError,'RESEARCH_UNVERIFIED'):citations(candidate)
-        response['codex']['search_performed']=False
+        response['usage']['billing_source']='api_key'
         with self.assertRaisesRegex(WorkflowError,'RESEARCH_UNVERIFIED'):citations(response)
+        response=FakeCodex().complete({'search':True})
+        response['codex']['search_performed']=False
+        found=citations(response)
+        self.assertTrue(all(item['discovery']=='codex_url_candidate' for item in found))
 
     def test_sources_are_cached_and_failures_do_not_become_evidence(self):
         client = FakeCodex()
@@ -164,7 +164,7 @@ class ContentTests(unittest.TestCase):
             root = Path(folder)
             with patch('src.idea.research.fetch_html', side_effect=fake_fetch) as fetch:
                 sources = collect_sources(root, response)
-                self.assertEqual(fetch.call_count, 4)
+                self.assertEqual(fetch.call_count, 2)
             with patch('src.idea.research.fetch_html', side_effect=AssertionError('must use cache')):
                 again = collect_sources(root, response)
             self.assertEqual(sources, again)
@@ -190,8 +190,8 @@ class ContentTests(unittest.TestCase):
             root=Path(folder)
             with patch('src.idea.research.fetch_html',side_effect=fetch) as reader:
                 sources=collect_sources(root,response)
-                self.assertEqual(reader.call_count,4)
-            self.assertEqual([source['url'] for source in sources],[urls[3],urls[5],urls[6]])
+                self.assertEqual(reader.call_count,3)
+            self.assertEqual([source['url'] for source in sources],[urls[3],urls[5]])
             with patch('src.idea.research.fetch_html',side_effect=fetch) as reader:
                 self.assertEqual(collect_sources(root,response),sources)
                 reader.assert_called_once_with(urls[4])

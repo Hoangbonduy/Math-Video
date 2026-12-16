@@ -142,27 +142,26 @@ class RevisedEndings(unittest.TestCase):
         for messages in (narration_messages('Giấy', brief_fixture(), sources()),
                          critic_messages('Giấy', brief_fixture(), draft)):
             prompt = messages[0]['content']
-            self.assertIn('chuyển chữ số và phép tính thành lời', prompt)
+            self.assertIn('không áp giới hạn cứng số tiếng/câu', prompt)
             self.assertNotIn('8–14 tiếng', prompt)
-        # Even when local structural checks pass, rule 5 still requires approval.
-        critique = critique_fixture(draft['narration'])
-        critique['all_passed'] = False
+            self.assertNotIn('tối đa 20 tiếng', prompt)
+        # Serious math error / low score requires another revision pass.
+        critique = critique_fixture(draft['narration'], False)
         for check in critique['checks']:
-            if check['rule'] == 'rule_5':
-                check.update(passed=False, reason='Lời đọc sau khi mở rộng phép tính vượt mức tối đa của guideline')
-        with self.assertRaisesRegex(store.WorkflowError, 'Critic chưa duyệt: rule_5'):
+            if check['rule'] == 'math_accuracy':
+                check.update(passed=False, reason='Sai điều kiện hoặc mốc toán học cốt lõi')
+        with self.assertRaisesRegex(store.WorkflowError, 'Judge chưa duyệt: .*math_accuracy'):
             validate_critique(critique, draft, sources(), brief_fixture())
 
     def test_rule6_can_reject_empty_lead_in_without_phrase_blacklist(self):
         from src.idea.narration import validate_critique
         from src.idea.test_guideline_pipeline import critique_fixture
         draft = draft_fixture()
-        critique = critique_fixture(draft['narration'])
-        critique['all_passed'] = False
+        critique = critique_fixture(draft['narration'], False, naturalness=70, clarity=75)
         for check in critique['checks']:
-            if check['rule'] == 'rule_6':
+            if check['rule'] == 'natural_flow':
                 check.update(passed=False, reason='Câu dẫn lặp ý, không phục vụ mạch kể')
-        with self.assertRaisesRegex(store.WorkflowError, 'Critic chưa duyệt: rule_6'):
+        with self.assertRaisesRegex(store.WorkflowError, 'natural_flow: Câu dẫn lặp ý'):
             validate_critique(critique, draft, sources(), brief_fixture())
 
     def test_critic_still_rejects_missing_or_changed_ending_meaning(self):
@@ -170,15 +169,14 @@ class RevisedEndings(unittest.TestCase):
         from src.idea.test_guideline_pipeline import critique_fixture
         draft = draft_fixture()
         draft['narration'] = draft['narration'].replace(LINES[-1], 'Hẹn gặp lại.')
-        critique = critique_fixture(draft['narration'])
-        critique['all_passed'] = False
+        critique = critique_fixture(draft['narration'], False)
         for item in critique['checks']:
-            if item['rule'] == 'rule_8':
+            if item['rule'] == 'goal_alignment':
                 item.update(passed=False, reason='Câu chốt bỏ mất lời kêu gọi đăng ký kênh')
-        with self.assertRaisesRegex(store.WorkflowError, 'Critic chưa duyệt: rule_8'):
+        with self.assertRaisesRegex(store.WorkflowError, 'goal_alignment: Câu chốt bỏ mất'):
             validate_critique(critique, draft, sources(), brief_fixture())
         prompt = critic_messages('Giấy', brief_fixture(), draft)[0]['content']
-        self.assertIn('Không yêu cầu phần kết khớp nguyên văn', prompt)
+        self.assertIn('không bắt buộc khớp nguyên văn', prompt)
 
     def test_outdated_job_is_rejected_before_any_request(self):
         with TemporaryDirectory() as temp:

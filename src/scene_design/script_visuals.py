@@ -9,21 +9,12 @@ from src.shared._workflow_store import WorkflowError
 
 VERSION = 2
 INSTRUCTIONS = (
-    ' APPROVED VISUAL HANDOFF: visual_handoff contains the approved global declarations '
-    'and the three-part visual brief for this scene. Follow global_visuals for object identities, '
-    'construction, counts, dimensions, initial state, layout/style, coordinates/units, math and invariants. '
-    'Initialize s1 from those declarations; later scenes start from previous_scene.end_state and '
-    'scene.inherited. Apply only scene.changes; a replay/reset must be explicitly declared there. '
-    'These are approved intended states, not measurements of a previously rendered clip. '
-    'Map every scene.timeline event to this scene in order: cue, target, action with parameters/destination, '
-    'verbatim on-screen text and simultaneous emphasis, then result. '
-    'Times are LOCAL seconds starting at zero, never offsets from the entire video. '
-    'Resolve narration/event cues within [0,target_seconds]; preserve order and reveal timing. '
-    'Keep narration and target duration immutable; implement the best construction and verify it in the draft. '
-    'End at scene.end_state. Python copies scene.acceptance_criteria for AI review, including initial/end state '
-    'checks. Code generation and visual review must preserve all approved criteria. '
-    'Presentation coordinates may be mapped into renderer coordinates while preserving the declared '
-    'mathematical dimensions and relationships. Keep required captions/numbers verbatim.'
+    ' APPROVED VISUAL HANDOFF: Follow visual_handoff.global_visuals (identities, construction, counts, '
+    'dimensions, initial state, style, coords/units, math, invariants). Init s1 from it; later scenes start '
+    'from previous_scene.end_state + scene.inherited, applying only scene.changes (intended states, explicit '
+    'resets only). Map scene.timeline in order (cue, target, action, text_and_emphasis, result) using LOCAL '
+    'seconds in [0,target_seconds]. Keep narration/duration immutable; end at scene.end_state. Preserve '
+    'scene.acceptance_criteria for AI review, verbatim captions/numbers, and math dimensions when mapping coords.'
 )
 
 
@@ -65,6 +56,8 @@ def with_visual_handoff(context):
         handoff=context.get('visual_handoff')
     if handoff is None:
         return context
+    if 'global_visuals' in script:
+        return dict(context, script={k: v for k, v in script.items() if k != 'global_visuals'}, visual_handoff=handoff)
     return dict(context,visual_handoff=handoff)
 
 

@@ -80,18 +80,33 @@ def extract_goal_info(brief):
 
 
 def guidelines_for_phase(text, phase):
-    """Keep phase B and its self-check out of the narration judge's rubric."""
-    if phase != 'narration':
+    """Filter guideline sections and self-check markers for the active phase."""
+    if phase in ('narration', 'critic'):
+        omit_heading = r'(?i)^##\s+PHẦN\s+B\b'
+        omit_marker = '[Pha 2]'
+    elif phase == 'draft':
+        omit_heading = r'(?i)^##\s+PHẦN\s+A\b'
+        omit_marker = '[Pha 1]'
+    else:
         return text
     sections = re.split(r'(?im)(?=^##\s+PHẦN\s+[ABC]\b)', text)
     if len(sections) == 1:
         return text
     kept = []
     for section in sections:
-        if re.match(r'(?i)^##\s+PHẦN\s+B\b', section):
+        if re.match(omit_heading, section):
             continue
-        kept.append('\n'.join(line for line in section.splitlines() if '[Pha 2]' not in line))
+        kept.append('\n'.join(line for line in section.splitlines() if omit_marker not in line))
     return '\n'.join(kept).strip()
+
+
+def compact_brief(brief):
+    """Return a shallow copy of brief without raw requirements when structured fields exist."""
+    if not isinstance(brief, dict):
+        return brief
+    compacted = dict(brief)
+    compacted.pop('requirements', None)
+    return compacted
 
 
 def user_idea_source(brief):

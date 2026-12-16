@@ -14,6 +14,8 @@ from src.scene_design.design import DEFAULT_CONFIG
 FIELDS = ('topic', 'goal', 'audience', 'duration', 'expression', 'style', 'format', 'reference')
 RECOMMENDED_SHORTS_DURATION = '30–35 giây'
 DURATION_PRESETS = (
+    dict(value='25–35 giây', label='25–35 giây'),
+    dict(value='25–60 giây', label='25–60 giây'),
     dict(value='30–35 giây', label='30–35 giây (Khuyến nghị Shorts 2D)'),
     dict(value='30–45 giây', label='30–45 giây'),
     dict(value='30–60 giây', label='30–60 giây'),
@@ -51,7 +53,7 @@ def inputs(values):
         raise WorkflowError('INVALID_INPUT', 'Hãy nhập chủ đề video.')
     match = re.fullmatch(r'(\d+)\s*[-–—]\s*(\d+)\s*(?:giây|s)?', idea.get('duration', '30–60 giây'), flags=re.I)
     if not match:
-        raise WorkflowError('INVALID_INPUT', 'Độ dài cần có dạng 30–35 giây hoặc 30–60 giây.')
+        raise WorkflowError('INVALID_INPUT', 'Độ dài cần có dạng 25–35 giây hoặc 25–60 giây.')
     requirements = '\n'.join(text for text in (
         GOAL_MARKER + '\n' + idea['goal'] if idea.get('goal') else '',
         'Cách thể hiện: ' + idea['expression'] if idea.get('expression') else '',
@@ -228,7 +230,7 @@ def edit_script(project_dir, version=None, scenes=None, *, scene_id=None, narrat
             if research_path.is_file():
                 sources = store.read_json(research_path).get('sources', [])
 
-        md_text = markdown(script_data, sources, duration)
+        md_text = markdown(script_data, sources, duration, judge=payload.get('judge'))
         md_path = store.project_path(root, artifact['path'])
         _write_text(md_path, md_text)
         artifact['sha256'] = store.digest(md_path)

@@ -65,11 +65,10 @@ class FakeCodex(CodexClient):
         elif 'needs_research' in payload['schema']['properties']:
             text = json.dumps(dict(needs_research=self.needs_research, reason='Compare feedback against saved evidence', search_query='educational topic'))
         elif 'all_passed' in payload['schema']['properties']:
-            context=json.loads(payload['messages'][1]['content'])
-            narration=context['draft']['narration']
             rules=payload['schema']['properties']['checks']['items']['properties']['rule']['enum']
-            text=json.dumps(dict(all_passed=True,checks=[dict(rule=rule,passed=True,reason='Offline review') for rule in rules],
-                                 narration=narration),ensure_ascii=False)
+            text=json.dumps(dict(naturalness_score=90,clarity_score=90,all_passed=True,
+                                 checks=[dict(rule=rule,passed=True,reason='Offline review') for rule in rules],
+                                 suggestions='Đã tự nhiên và dễ hiểu.',summary='Offline review'),ensure_ascii=False)
         else:
             if self.invalid_drafts:
                 self.invalid_drafts -= 1
@@ -115,5 +114,6 @@ class FakeCodex(CodexClient):
         codex=dict(search_performed=bool(payload.get('search')),search_count=1 if payload.get('search') else 0,
             sources=[dict(url=a['url_citation']['url'],title=a['url_citation']['title'],
                           excerpt=a['url_citation']['content']) for a in annotations])
-        return dict(codex=codex,id=f'fake-response-{len(self.requests)}', model='other/model' if self.wrong_model else get_model(),
+        return dict(codex=codex,id=f'fake-response-{len(self.requests)}',
+                    model='other/model' if self.wrong_model else (payload.get('model') or get_model()),
                     usage=usage, choices=[dict(finish_reason='stop', message=dict(content=text, annotations=annotations))])

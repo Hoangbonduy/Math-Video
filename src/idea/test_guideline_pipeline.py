@@ -106,10 +106,17 @@ def brief_fixture(with_question=True):
     return inputs(dict(topic='Gấp giấy', goal=goal, duration='30–60 giây'))[1]
 
 
-def critique_fixture(narration, passed=True):
-    return dict(all_passed=passed,
-                checks=[dict(rule=rule, passed=passed, reason='Đã kiểm tra theo guideline') for rule in CRITIQUE_RULES],
-                narration=narration)
+def critique_fixture(narration=None, passed=True, *, naturalness=None, clarity=None, suggestions=None):
+    n_score = (90 if passed else 70) if naturalness is None else naturalness
+    c_score = (90 if passed else 70) if clarity is None else clarity
+    return dict(
+        naturalness_score=n_score,
+        clarity_score=c_score,
+        all_passed=passed,
+        checks=[dict(rule=rule, passed=passed, reason='Đã kiểm tra theo guideline') for rule in CRITIQUE_RULES],
+        suggestions=suggestions or ('Đã đạt ngưỡng tự nhiên và dễ hiểu.' if passed else 'Cần nối ý tự nhiên hơn cho người xem mới.'),
+        summary='Đạt yêu cầu.' if passed else 'Cần viết lại cho tự nhiên và dễ hiểu hơn.',
+    )
 
 
 class GuidelineRouter(FakeCodex):
@@ -120,12 +127,6 @@ class GuidelineRouter(FakeCodex):
             if 'all_passed' in schema:
                 context = json.loads(payload['messages'][1]['content'])
                 narration = context['draft']['narration']
-                for message in payload['messages'][2:]:
-                    if message['role'] == 'assistant':
-                        try:
-                            narration = json.loads(message['content'])['narration']
-                        except (ValueError, KeyError):
-                            pass
                 value = critique_fixture(narration)
                 expected_rules = schema['checks']['items']['properties']['rule']['enum']
                 value['checks'] = [dict(rule=rule, passed=True, reason='Đã kiểm tra theo guideline') for rule in expected_rules]
@@ -172,14 +173,17 @@ class GuidelineChecks(unittest.TestCase):
         self.assertEqual(goal['final_question'], QUESTION)
         self.assertEqual(goal['forbidden_spoken_answers'], ['1'])
         self.assertEqual(len(goal['raw_lines']), 6)
-        for messages in (writing_messages('Giấy', brief, sources()),
-                         critic_messages('Giấy', brief, draft_fixture()),
-                         editing_messages('Giấy', brief, sources(), draft_fixture())):
+        for name, messages in (('writing', writing_messages('Giấy', brief, sources())),
+                               ('critic', critic_messages('Giấy', brief, draft_fixture())),
+                               ('editing', editing_messages('Giấy', brief, sources(), draft_fixture()))):
             context = json.loads(messages[1]['content'])
             self.assertEqual(context['structured_goal'], goal)
+            self.assertNotIn('requirements', context['brief'])
             applied = rules.load_guidelines()[0]
-            if 'Pha 1 CHỈ chấm' in messages[0]['content']:
+            if name == 'critic':
                 applied = rules.guidelines_for_phase(applied, 'narration')
+            elif name == 'editing':
+                applied = rules.guidelines_for_phase(applied, 'draft')
             self.assertIn(applied, messages[0]['content'])
             self.assertEqual(context['narration_budget'], dict(min_units=75, max_units=282))
 
@@ -215,7 +219,9 @@ class GuidelineChecks(unittest.TestCase):
         with self.assertRaisesRegex(store.WorkflowError, 'verbatim'):
             validate_narration(wrong, sources(), brief_fixture())
         with self.assertRaisesRegex(store.WorkflowError, 'duration'):
-            validate_critique(critique_fixture(CLOSING, False), draft, sources(), brief_fixture())
+            validate_narration(dict(draft, narration=CLOSING), sources(), brief_fixture())
+        with self.assertRaisesRegex(store.WorkflowError, 'Tự nhiên 70%, Dễ hiểu 70%'):
+            validate_critique(critique_fixture(draft['narration'], False), draft, sources(), brief_fixture())
 
     def test_lead_ins_and_spoken_length_are_reviewed_by_critic(self):
         # These phrases are no longer prohibited by literal phrase matching.
@@ -224,11 +230,11 @@ class GuidelineChecks(unittest.TestCase):
             text = draft_fixture()['narration'].replace(LINES[3], sentence)
             self.assertEqual(check_continuous_narration_rules(text, brief_fixture()), [])
         prompt = critic_messages('Giấy', brief_fixture(), draft_fixture())[0]['content']
-        self.assertIn('tối đa 20 tiếng', prompt)
-        self.assertIn('sau khi chuyển chữ số và phép tính thành lời', prompt)
-        self.assertIn('Không dùng danh sách cụm từ cấm', prompt)
+        self.assertIn('natural_flow', prompt)
+        self.assertIn('math_accuracy', prompt)
+        self.assertIn('không áp giới hạn cứng số tiếng/câu', prompt)
         self.assertNotIn('8–14 tiếng', prompt)
-        self.assertNotIn('tối đa không quá 16 tiếng', prompt)
+        self.assertNotIn('tối đa 20 tiếng', prompt)
 
     def test_last_scene_allows_two_three_or_four_sentences(self):
         for count in (2, 3, 4):
@@ -276,20 +282,25 @@ class GuidelineChecks(unittest.TestCase):
     def test_critic_rejects_incomplete_duplicate_or_inconsistent_checks(self):
         for mutate in (lambda c: c['checks'].pop(),
                        lambda c: c['checks'][0].update(rule='unknown'),
-                       lambda c: c['checks'][0].update(rule='rule_2'),
-                       lambda c: c['checks'][0].update(passed=False),
-                       lambda c: c.update(narration=c['narration'].replace('Nhưng', 'Rồi'))):
+                       lambda c: c['checks'][0].update(rule='natural_flow'),
+                       lambda c: c.update(naturalness_score=80),
+                       lambda c: c.update(clarity_score=80),
+                       lambda c: c.update(naturalness_score=101),
+                       lambda c: c['checks'][0].update(passed=False)):
             draft = draft_fixture(); critique = critique_fixture(draft['narration']); mutate(critique)
             with self.assertRaises(store.WorkflowError):
                 validate_critique(critique, draft, sources(), brief_fixture())
+        ok = critique_fixture(draft_fixture()['narration'], naturalness=81, clarity=81)
+        ok['checks'][1].update(passed=False, reason='Nhắc nhẹ')
+        validate_critique(ok, draft_fixture(), sources(), brief_fixture())
 
     def test_critic_revision_requires_a_second_judgment(self):
         draft = draft_fixture()
-        revised = draft['narration'].replace(LINES[3], 'Cứ thế, độ dày tăng nhanh sau những lần gấp tiếp theo.')
-        with self.assertRaisesRegex(store.WorkflowError, 'chấm lại'):
-            validate_critique(critique_fixture(revised, False), draft, sources(), brief_fixture())
-        self.assertEqual(draft['narration'], revised)
-        validate_critique(critique_fixture(revised), draft, sources(), brief_fixture())
+        with self.assertRaisesRegex(store.WorkflowError, 'Tự nhiên 75%, Dễ hiểu 85%'):
+            validate_critique(critique_fixture(draft['narration'], False, naturalness=75, clarity=85),
+                              draft, sources(), brief_fixture())
+        validate_critique(critique_fixture(draft['narration'], True, naturalness=85, clarity=88),
+                          draft, sources(), brief_fixture())
 
     def test_ui_explains_optional_endings(self):
         text = Path(__file__).with_name('web.js').read_text()
@@ -308,6 +319,7 @@ class GuidelinePipeline(unittest.TestCase):
         self.router = GuidelineRouter()
         self.patches = [patch.dict(os.environ, AI_BACKEND='codex', CODEX_MODEL=MODEL),
                         patch('src.idea.generation.CLIENT_FACTORY', return_value=self.router),
+                        patch('src.idea.research.search_wikipedia', return_value=[]),
                         patch('src.idea.research.fetch_html', side_effect=source_fetch)]
         for item in self.patches:
             item.start(); self.addCleanup(item.stop)
@@ -333,6 +345,17 @@ class GuidelinePipeline(unittest.TestCase):
         self.assertNotIn('#### 1. Kế thừa & thay đổi', exported)
         self.assertTrue(store.read_json(directory / 'critique.json')['all_passed'])
         self.assertEqual(store.read_json(directory / 'generation.json')['prompt_version'], PROMPT_VERSION)
+        script_bundle = store.read_json(directory / 'script.json')
+        self.assertEqual(script_bundle['judge']['naturalness_score'], 90)
+        self.assertEqual(script_bundle['judge']['clarity_score'], 90)
+        self.assertIn('Độ tự nhiên 90% · Độ dễ hiểu 90%', exported)
+        judge_req = next(req for req in self.router.requests
+                         if req.get('schema') and 'naturalness_score' in req['schema']['properties'])
+        self.assertEqual(judge_req['model'], 'gpt-6.1-sol')
+        self.assertEqual(judge_req['reasoning_effort'], 'medium')
+        web_text = Path(__file__).with_name('web.js').read_text()
+        self.assertIn('Độ tự nhiên ', web_text)
+        self.assertIn('Độ dễ hiểu ', web_text)
         run_workflow(self.project, ai=True)
         self.assertEqual(len(self.router.requests), 4)
 
@@ -410,25 +433,36 @@ class GuidelinePipeline(unittest.TestCase):
     def test_critic_failure_and_revised_candidate_are_rejudged_before_slicing(self):
         complete = self.router.complete
         rejected = []
+        revised = draft_fixture()['narration'].replace(LINES[3], 'Cứ thế, độ dày tăng nhanh sau những lần gấp tiếp theo.')
         def reject_once(payload):
             result = complete(payload)
-            if not payload.get('search') and 'all_passed' in payload['schema']['properties'] and not rejected:
-                rejected.append(True)
-                draft = draft_fixture()
-                revised = draft['narration'].replace(LINES[3], 'Cứ thế, độ dày tăng nhanh sau những lần gấp tiếp theo.')
-                result['choices'][0]['message']['content'] = json.dumps(critique_fixture(revised, False))
+            if not payload.get('search'):
+                props = payload['schema']['properties']
+                if 'naturalness_score' in props and not rejected:
+                    rejected.append(True)
+                    result['choices'][0]['message']['content'] = json.dumps(
+                        critique_fixture(None, False, naturalness=72, clarity=75,
+                                         suggestions='Nối mượt câu 4 và giải thích rõ bước tăng dần.'),
+                        ensure_ascii=False,
+                    )
+                elif 'narration' in props and 'judge_feedback' in payload['messages'][1]['content']:
+                    value = json.loads(result['choices'][0]['message']['content'])
+                    value['narration'] = revised
+                    result['choices'][0]['message']['content'] = json.dumps(value, ensure_ascii=False)
             return result
         self.router.complete = reject_once
         state = run_workflow(self.project, ai=True)
         directory = self.directory(state)
         job = store.read_json(directory / 'job.json')
-        self.assertEqual([call['phase'] for call in job['calls']], ['search', 'narration', 'critic', 'narration_repair_1', 'draft'])
+        self.assertEqual([call['phase'] for call in job['calls']],
+                         ['search', 'narration', 'critic', 'narration_revision_1', 'critic_revision_1', 'draft'])
         self.assertNotEqual(store.read_json(directory / 'narration_draft.json')['narration'],
                             store.read_json(directory / 'approved_narration.json')['narration'])
-        # Replay the entire pipeline from cached calls, including the rejected critique.
+        self.assertEqual(store.read_json(directory / 'script.json')['judge']['revisions'], 1)
+        # Replay the entire pipeline from cached calls.
         from src.idea.generation import _produce
         _produce(Session(directory, job, self.router), 'Gấp giấy', brief_fixture())
-        self.assertEqual(len(self.router.requests), 5)
+        self.assertEqual(len(self.router.requests), 6)
 
     def test_revision_with_research_and_one_repair_uses_six_calls(self):
         run_workflow(self.project, ai=True)
@@ -447,6 +481,44 @@ class GuidelinePipeline(unittest.TestCase):
         self.assertEqual(state['status'], 'awaiting_review')
         self.assertEqual(state['generation']['request_count'], 6)
         self.assertEqual(state['pending_reviews'][0]['version'], 'v002')
+
+    def test_wikipedia_first_skips_llm_search_and_caps_judge_revisions_at_two(self):
+        wiki = [dict(source_fetch('https://en.wikipedia.org/wiki/Paper_folding'),
+                     source_id='source_01', discovery='wikipedia_api')]
+        complete = self.router.complete
+        judge_calls = [0]
+        revised = draft_fixture()['narration'].replace(LINES[3], 'Cứ thế, độ dày tăng nhanh sau những lần gấp tiếp theo.')
+        def cap_revisions(payload):
+            result = complete(payload)
+            if not payload.get('search'):
+                props = payload['schema']['properties']
+                if 'naturalness_score' in props:
+                    judge_calls[0] += 1
+                    n = 75 if judge_calls[0] == 1 else (79 if judge_calls[0] == 2 else 80)
+                    c = 78 if judge_calls[0] == 1 else (80 if judge_calls[0] == 2 else 79)
+                    result['choices'][0]['message']['content'] = json.dumps(
+                        critique_fixture(None, True, naturalness=n, clarity=c,
+                                         suggestions='Cần tự nhiên và dễ hiểu hơn.'),
+                        ensure_ascii=False,
+                    )
+                elif 'narration' in props and 'judge_feedback' in payload['messages'][1]['content']:
+                    value = json.loads(result['choices'][0]['message']['content'])
+                    value['narration'] = revised
+                    result['choices'][0]['message']['content'] = json.dumps(value, ensure_ascii=False)
+            return result
+        self.router.complete = cap_revisions
+        with patch('src.idea.research.search_wikipedia', return_value=wiki):
+            state = run_workflow(self.project, ai=True)
+        directory = self.directory(state)
+        job = store.read_json(directory / 'job.json')
+        self.assertEqual([call['phase'] for call in job['calls']], [
+            'narration', 'critic', 'narration_revision_1', 'critic_revision_1',
+            'narration_revision_2', 'critic_revision_2', 'draft'])
+        self.assertEqual(len(self.router.requests), 7)
+        script_bundle = store.read_json(directory / 'script.json')
+        self.assertEqual(script_bundle['judge']['revisions'], 2)
+        self.assertEqual((script_bundle['judge']['naturalness_score'], script_bundle['judge']['clarity_score']), (80, 79))
+        self.assertIn('Độ tự nhiên 80% · Độ dễ hiểu 79% · sau 2 lượt sửa.', (directory / 'script.md').read_text())
 
 
 
@@ -476,8 +548,13 @@ class AxioraShortsGuidelineTests(unittest.TestCase):
         narration_rubric = rules.guidelines_for_phase(raw_guidelines, 'narration')
         self.assertNotIn('## PHẦN B', narration_rubric)
         self.assertNotIn('[Pha 2]', narration_rubric)
+        draft_rubric = rules.guidelines_for_phase(raw_guidelines, 'draft')
+        self.assertNotIn('## PHẦN A', draft_rubric)
+        self.assertNotIn('[Pha 1]', draft_rubric)
+        self.assertIn('## PHẦN B', draft_rubric)
 
-        self.assertEqual(len(CRITIQUE_RULES), 13)
+        self.assertEqual(len(CRITIQUE_RULES), 4)
+        self.assertEqual(CRITIQUE_RULES, ('math_accuracy', 'natural_flow', 'hook_and_pacing', 'goal_alignment'))
         self.assertEqual(set(NARRATION_SCHEMA['properties']), {'title', 'main_idea', 'claims', 'narration'})
 
         brief = brief_fixture()
@@ -496,8 +573,7 @@ class AxioraShortsGuidelineTests(unittest.TestCase):
             self.assertIn('điều kiện áp dụng', prompt)
 
         critic_prompt = critic_messages('Đi dưới mưa', brief, draft)[0]['content']
-        self.assertIn('Không dùng danh sách cụm từ cấm', critic_prompt)
-        self.assertIn('Không yêu cầu phần kết khớp nguyên văn', critic_prompt)
+        self.assertIn('không bắt buộc khớp nguyên văn', critic_prompt)
         self.assertIn('một từ', critic_prompt)
         self.assertIn('vòng lặp', critic_prompt)
 
@@ -505,6 +581,22 @@ class AxioraShortsGuidelineTests(unittest.TestCase):
         for phrase in ('frame 0', '3–7 từ', 'mô phỏng nhân–quả', 'thẻ nguồn', '2–3 giây',
                        'hai kết quả cạnh nhau', 'quay về gần bố cục mở đầu', 'KHÔNG bịa tọa độ'):
             self.assertIn(phrase, slicer_prompt)
+
+    def test_twenty_five_seconds_duration_boundaries(self):
+        from src.idea.service import duration_presets
+        self.assertIn('25–35 giây', [item['value'] for item in duration_presets()])
+        for duration in ('25–30 giây', '25–35 giây', '25–60 giây', '30–60 giây'):
+            with self.subTest(duration=duration):
+                _, brief = inputs(dict(topic='Đi dưới mưa', duration=duration))
+                self.assertGreaterEqual(brief['min_seconds'], 25)
+                self.assertLessEqual(brief['max_seconds'], 60)
+        for minimum, maximum in ((24, 35), (25, 61), (25, 25), (35, 25)):
+            with self.subTest(minimum=minimum, maximum=maximum):
+                with self.assertRaisesRegex(Exception, '25–60'):
+                    normalize_brief(dict(min_seconds=minimum, max_seconds=maximum))
+        for rate in (0.4, 10.1):
+            with self.assertRaisesRegex(Exception, 'Reading rate'):
+                normalize_brief(dict(min_seconds=25, max_seconds=35, read_units_per_second=rate))
 
     def test_thirty_to_thirty_five_seconds_duration_and_presets(self):
         from src.idea.service import RECOMMENDED_SHORTS_DURATION, default_values, duration_presets
@@ -579,6 +671,25 @@ class AxioraShortsGuidelineTests(unittest.TestCase):
                                       dict(scene_id='s2', narration=' '.join(spoken_lines[4:]),
                                            visual_intent=last_visual, claim_refs=['claim_01'])])
                 validate_editorial(script, approved_narration=narration, brief=brief)
+
+    def test_conversational_vietnamese_storytelling_guidance_in_prompts(self):
+        from src.idea.narration import narration_messages
+
+        brief = brief_fixture()
+        draft = draft_fixture()
+        for messages in (writing_messages('Monty Hall', brief, sources()),
+                         narration_messages('Monty Hall', brief, sources()),
+                         critic_messages('Monty Hall', brief, draft)):
+            prompt = messages[0]['content']
+            self.assertIn('Văn nói tự nhiên theo nhịp thở', prompt)
+            self.assertIn('không áp giới hạn cứng số tiếng/câu', prompt)
+            self.assertIn('user_idea', prompt)
+            self.assertIn('CTA sáo rỗng kiểu AI', prompt)
+
+        narration_prompt = narration_messages('Monty Hall', brief, sources())[0]['content']
+        self.assertIn('trích dẫn tiếng Anh dài', narration_prompt)
+        self.assertIn('Thế còn bạn', narration_prompt)
+        self.assertIn('Bình luận nhé!', narration_prompt)
 
 
 if __name__ == '__main__':

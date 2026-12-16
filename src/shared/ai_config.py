@@ -65,8 +65,10 @@ def normalize_brief(value=None):
         value = brief[name]
         if type(value) not in (int, float) or not math.isfinite(value):
             raise WorkflowError("INVALID_BRIEF", f"Invalid {name}")
-    if not 30 <= brief["min_seconds"] < brief["max_seconds"] <= 60 or not 0.5 <= brief["read_units_per_second"] <= 10:
-        raise WorkflowError("INVALID_BRIEF", "Target duration must stay within 30–60 seconds; invalid reading rate")
+    if not 25 <= brief["min_seconds"] < brief["max_seconds"] <= 60:
+        raise WorkflowError("INVALID_BRIEF", "Target duration must stay within 25–60 seconds, with minimum below maximum")
+    if not 0.5 <= brief["read_units_per_second"] <= 10:
+        raise WorkflowError("INVALID_BRIEF", "Reading rate must stay within 0.5–10 units per second")
     return brief
 
 

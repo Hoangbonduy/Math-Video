@@ -28,6 +28,16 @@ DESIGN_PIPELINE_VERSION=3
 DESIGN_PROMPT_VERSION=21
 
 
+def _compact_code_preview(text, limit=1800):
+    """Truncate TSX source on a line boundary when it exceeds limit."""
+    if len(text) <= limit:
+        return text
+    suffix = '\n// ... (truncated)'
+    cut = text.rfind('\n', 0, limit + 1)
+    head = text[:cut] if cut > 0 else text[:limit]
+    return head + suffix
+
+
 def _scene_snapshot(root,project,reviews,sid,drafts=None):
     """Safely load a rendered/coded scene snapshot when verified or approved."""
     from src.shared import workflow as wf
@@ -59,7 +69,7 @@ def _scene_snapshot(root,project,reviews,sid,drafts=None):
         code_path=store.project_path(root,code_rel)
         if code_path.is_file():
             try:
-                code=code_path.read_text(encoding='utf-8')[:4000]
+                code=_compact_code_preview(code_path.read_text(encoding='utf-8'))
             except Exception:
                 code=None
     snapshot=dict(
@@ -695,7 +705,8 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                                 latest_design=store.read_json(saved)
                                 if saved.with_name('storyboard.json').exists():latest_storyboard=store.read_json(saved.with_name('storyboard.json'))
                                 break
-                    if latest_design: context['previous_design']=latest_design
+                    if latest_design:
+                        context['previous_design']={k:v for k,v in latest_design.items() if k!='layout_plan'} if latest_storyboard else latest_design
                     if latest_storyboard: context['previous_storyboard']=latest_storyboard
                 if design:
                     wf._verify(root,design)

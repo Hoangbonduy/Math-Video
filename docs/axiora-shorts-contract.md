@@ -79,7 +79,7 @@ Radial gradient tâm sáng ở giữa + lớp lưới chấm mờ phía sau (`do
 ## 4. Ràng buộc tương thích ngược & Phạm vi sở hữu file
 
 - **Tương thích ngược bắt buộc:**
-  - Giữ nguyên cấu trúc/trường bắt buộc của `SCRIPT_SCHEMA`, `NARRATION_SCHEMA`, `CRITIQUE_RULES` (`rule_1..8`, `self_check_1..5`), và các heading `## PHẦN A`, `## PHẦN B`, `## PHẦN C` cùng nhãn `[Pha 1]`, `[Pha 2]` trong `guidelines/guidelines.md`.
+  - Giữ nguyên cấu trúc/trường bắt buộc của `SCRIPT_SCHEMA`, `NARRATION_SCHEMA`, và các heading `## PHẦN A`, `## PHẦN B`, `## PHẦN C` cùng nhãn `[Pha 1]`, `[Pha 2]` trong `guidelines/guidelines.md`; pha chấm narration dùng bộ 4 tiêu chí LLM-as-a-Judge (`JUDGE_CRITERIA`: `math_accuracy`, `natural_flow`, `hook_and_pacing`, `goal_alignment`, giữ alias `CRITIQUE_RULES`) trên `gpt-6.1-sol` (`reasoning_effort='medium'`) đóng vai người xem mới chấm thang 0–100 (`naturalness_score`, `clarity_score` > 80%), lặp tối đa `JUDGE_MAX_REVISIONS = 2` lần để con viết kịch bản tự đọc đề xuất và sửa lại.
   - Giữ nguyên signature `video_export.generate(root, rate=DEFAULT_RATE, music_track=None)` và `video_export.generate_no_music(root, rate=DEFAULT_RATE)`.
   - Giữ nguyên export `Text`, `Formula`, `Panel` trong `remotion/src/kit.tsx` và 5 khóa `RECIPES` hiện có trong `src/scene_design/scene_references.py`.
 - **Phân quyền file (không chồng lấn):**

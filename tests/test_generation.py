@@ -21,6 +21,7 @@ class GenerationTests(WorkflowCase):
         super().setUp()
         self.router = FakeCodex()
         self.factory = patch('src.idea.generation.CLIENT_FACTORY', return_value=self.router).start()
+        self.wiki = patch('src.idea.research.search_wikipedia', return_value=[]).start()
         self.fetch = patch('src.idea.research.fetch_html', side_effect=fake_fetch).start()
         self.addCleanup(patch.stopall)
 
@@ -41,7 +42,7 @@ class GenerationTests(WorkflowCase):
         self.assertEqual(state['status'],'awaiting_review')
         artifact=state['pending_reviews'][0]
         research=store.read_json(self.project/artifact['bundle']['research.json']['path'])
-        self.assertEqual(len(research['sources']),4)
+        self.assertEqual(len(research['sources']),2)
         self.assertTrue(all(len(source['text'])==20000 for source in research['sources']))
         sent=json.loads(self.router.requests[1]['messages'][1]['content'])['sources']
         for excerpt,source in zip(sent,research['sources']):
@@ -143,10 +144,10 @@ class GenerationTests(WorkflowCase):
         self.assertEqual(state['artifacts'], [])
         directory = Path(state['generation']['path']).parent
         self.assertTrue((directory / 'validation_error.json').is_file())
-        self.assertEqual(len(list((directory / 'calls').glob('*.json'))), 4)
+        self.assertEqual(len(list((directory / 'calls').glob('*.json'))), 3)
         # Completed invalid responses remain cached, not regenerated on restart.
         self.error('INVALID_MODEL_OUTPUT', run_workflow, self.project, ai=True)
-        self.assertEqual(len(self.router.requests), 4)
+        self.assertEqual(len(self.router.requests), 3)
 
     def test_sources_missing_does_not_register_script(self):
         self.fetch.side_effect = store.WorkflowError('SOURCE_FETCH_FAILED', '404')
@@ -258,12 +259,23 @@ class GenerationTests(WorkflowCase):
         self.assertEqual(ledger.read_bytes(), ledger_before)
         self.assertEqual(self.snapshots(), before)
 
+    def test_wikipedia_first_skips_llm_search_when_available(self):
+        wiki_sources = [dict(fake_fetch(f'https://en.wikipedia.org/wiki/Derivative_{i}'),
+                             source_id=f'source_{i+1:02}', discovery='wikipedia_api')
+                        for i in range(2)]
+        self.wiki.return_value = wiki_sources
+        state = self.generate()
+        self.assertEqual(state['status'], 'awaiting_review')
+        self.assertEqual(len(self.router.requests), 3)  # narration + critic + draft, 0 search
+        self.assertFalse(any(req.get('search') for req in self.router.requests))
+
 
 class GuidelineRolloverTests(WorkflowCase):
     def setUp(self):
         super().setUp()
         self.router = FakeCodex()
         patch('src.idea.generation.CLIENT_FACTORY', return_value=self.router).start()
+        patch('src.idea.research.search_wikipedia', return_value=[]).start()
         patch('src.idea.research.fetch_html', side_effect=fake_fetch).start()
         self.addCleanup(patch.stopall)
 

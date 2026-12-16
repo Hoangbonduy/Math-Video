@@ -18,15 +18,15 @@ Viết lời đọc tiếng Việt và tự đề xuất cách dựng hình ản
 
 ### 2. Văn nói
 
-5. **Câu ngắn gọn, đủ ý:** Mỗi câu thường khoảng 8–18 tiếng, tối đa 20 tiếng; dùng từ ngữ hằng ngày, tự nhiên như đang kể chuyện. Tính số tiếng theo lời đọc thực tế, sau khi chuyển chữ số và phép tính thành lời. Câu ngắn hơn vẫn được nếu đủ ý. Không cắt câu máy móc khiến lời kể bị cụt hoặc mất liên kết với câu trước.
-6. **Câu dẫn và nhịp kể tự nhiên:** Tránh dồn nhiều dấu ngắt vào các câu mở đầu; giữ dấu câu cần thiết cho nghĩa. Cho phép dùng câu dẫn, câu hỏi chuyển ý và những cụm như “thử nhé”, “vậy còn…”, “nhưng nếu…”, “cứ thế…” để nối các bước giải thích thành một mạch kể liên tục. Câu sau tiếp nối ý hoặc sự tò mò từ câu trước, tránh cảm giác đọc từng câu rời rạc hay liệt kê dữ kiện. Không cấm một câu dẫn chỉ vì nó chưa đưa thêm kiến thức; câu đó có thể giúp tạo nhịp, nhấn mạnh hoặc chuẩn bị cho bước tiếp theo. Chỉ tránh câu dẫn sáo rỗng, lặp lại hoặc không phục vụ mạch kể.
+5. **Văn nói tự nhiên theo nhịp thở:** Ưu tiên giữ cách diễn đạt tự nhiên, từ nối logic và giọng kể trò chuyện từ `user_idea`; dùng từ ngữ hằng ngày như đang kể chuyện cho người quen. Độ dài câu đi theo nhịp thở tự nhiên khi nói thành tiếng, không áp giới hạn cứng số tiếng/câu và không cắt câu máy móc khiến lời kể bị cụt hoặc mất liên kết với câu trước.
+6. **Câu dẫn, nhịp kể và dấu câu tự nhiên:** Tránh dồn nhiều dấu ngắt vào các câu mở đầu và tránh nối nhiều dấu chấm than (`!`) liên tiếp gây cảm giác lên gân; giữ dấu câu cần thiết cho nghĩa và nhịp nghỉ tự nhiên. Cho phép dùng câu dẫn và câu hỏi chuyển ý tự nhiên để nối các bước giải thích thành một mạch kể liên tục. Câu sau tiếp nối ý hoặc sự tò mò từ câu trước, tránh cảm giác đọc từng câu rời rạc hay liệt kê dữ kiện. Không cấm một câu dẫn chỉ vì nó chưa đưa thêm kiến thức; câu đó có thể giúp tạo nhịp, nhấn mạnh hoặc chuẩn bị cho bước tiếp theo. Chỉ tránh câu dẫn sáo rỗng, lặp lại hoặc không phục vụ mạch kể.
 7. **Không tả hình:** Lời đọc chỉ kể chuyện và dẫn ý, không mô tả lại những gì đang vẽ trên màn hình.
 
 ### 3. Phần kết tùy chọn
 
 8. **Triển khai phần kết theo dòng 5 và dòng 6 (Mục 14):**
-    - **Có dòng 5:** Giữ nội dung nối ý/Twist theo ý tưởng nếu có và phải có câu hỏi cuối. Giữ đúng ý hỏi và dữ kiện của dòng 5; được biên tập câu hỏi cho tự nhiên, không bắt buộc khớp nguyên văn. Khi phù hợp với ý tưởng dòng 5, **ưu tiên** một câu hỏi gọn có thể trả lời bằng **một từ** ở **~3 giây cuối** và diễn đạt **nối vòng lặp** tự nhiên quay lại câu mở đầu (tránh lời chào dài hoặc lặp từ). Nếu chưa có câu hỏi hoàn chỉnh, viết câu hỏi tiếp nối tự nhiên với nội dung dòng 5. Được thêm câu nối hoặc lời mời bình luận phù hợp sau câu hỏi, không giải đáp câu hỏi. Không tiết lộ đáp án trong lời đọc, kể cả đáp án ghi trong ngoặc ở ý tưởng. Không đặt giới hạn riêng về số tiếng cho câu hỏi.
-    - **Có dòng 6:** Giữ đầy đủ thông điệp và lời kêu gọi của dòng 6; được sửa cách diễn đạt, dấu câu, tách hoặc gộp câu cho tự nhiên, không bắt buộc khớp nguyên văn. Đặt câu chốt ở cuối lời đọc và không thêm nội dung sau đó. Không áp đặt một câu đăng ký cố định.
+    - **Có dòng 5:** Giữ nội dung nối ý/Twist theo ý tưởng nếu có và phải có câu hỏi cuối. Giữ đúng ý hỏi và dữ kiện của dòng 5; được biên tập câu hỏi cho tự nhiên, không bắt buộc khớp nguyên văn. Khi phù hợp với ý tưởng dòng 5, **ưu tiên** một câu hỏi gọn có thể trả lời bằng **một từ** ở **~3 giây cuối** và diễn đạt **nối vòng lặp** tự nhiên quay lại câu mở đầu (tránh lời chào dài hoặc lặp từ). Nếu chưa có câu hỏi hoàn chỉnh, viết câu hỏi tiếp nối tự nhiên với nội dung dòng 5. Giữ phần kết tự nhiên theo giọng kể từ `user_idea`, không tự thêm lời kêu gọi bình luận hoặc câu CTA sáo rỗng kiểu AI, và không giải đáp câu hỏi. Không tiết lộ đáp án trong lời đọc, kể cả đáp án ghi trong ngoặc ở ý tưởng. Không đặt giới hạn riêng về số tiếng cho câu hỏi.
+    - **Có dòng 6:** Giữ đầy đủ thông điệp và lời kêu gọi của dòng 6; được sửa cách diễn đạt, dấu câu, tách hoặc gộp câu cho tự nhiên, không bắt buộc khớp nguyên văn. Đặt câu chốt ở cuối lời đọc và không thêm nội dung hay câu CTA sáo rỗng sau đó. Không áp đặt một câu đăng ký cố định.
     - **Có cả dòng 5 và dòng 6:** Triển khai dòng 5 trước, câu hỏi rồi đến câu chốt ở dòng 6.
     - **Chỉ có một trong hai dòng:** Chỉ triển khai phần tương ứng. Nếu không có cả hai, kết tại Kết quả (dòng 4).
     - Critic đánh giá ý nghĩa, dữ kiện và vị trí phần kết; không đánh trượt chỉ vì khác chữ, dấu câu hoặc có câu nối tự nhiên.
@@ -55,11 +55,11 @@ Viết lời đọc tiếng Việt và tự đề xuất cách dựng hình ản
 
 ## PHẦN C — DANH SÁCH TỰ KIỂM TRA
 
-- [Pha 1] Đọc liền toàn bộ lời đọc không nhìn hình: có tập trung một hiện tượng/câu hỏi/kết quả minh họa (gọn hướng tới 30–35 giây khi phù hợp), mở đầu ngay từ frame 0 (không câu đệm hay thuật ngữ sớm), mạch kể tự nhiên, câu ngắn gọn, tránh lặp ý và có chi tiết phản trực giác ở khoảng giây 5–8 không?
+- [Pha 1] Đọc liền toàn bộ lời đọc không nhìn hình: có tập trung một hiện tượng/câu hỏi/kết quả minh họa (gọn hướng tới 30–35 giây khi phù hợp), mở đầu ngay từ frame 0 (không câu đệm hay thuật ngữ sớm), ưu tiên giữ cách diễn đạt tự nhiên, từ nối logic và giọng kể trò chuyện từ `user_idea`, độ dài câu theo nhịp thở tự nhiên (tránh nối nhiều dấu chấm than `!`), tránh lặp ý và có chi tiết phản trực giác ở khoảng giây 5–8 không?
 - [Pha 1] Phần Kết quả (dòng 4) có trả lời trực tiếp câu hỏi ở Mở đầu (dòng 1) với kết luận đối chiếu rõ ràng kèm điều kiện áp dụng cần thiết (nếu có) không?
 - [Pha 1] Các dữ kiện có bám đúng Ý tưởng kịch bản, nguồn khoa học đã xác minh (tác giả, năm, nơi công bố) có được đưa vào đúng lúc giải thích cơ chế (không quá sớm ở hook), và mọi khẳng định chưa xác minh có được loại khỏi lời đọc và đánh dấu `[CẦN KIỂM CHỨNG]` trong ghi chú không?
-- [Pha 1] Nếu có dòng 5, đã triển khai đúng nội dung và có câu hỏi cuối (ưu tiên câu hỏi gọn trả lời một từ trong ~3 giây cuối và nối vòng lặp tự nhiên khi phù hợp), không tiết lộ đáp án chưa? Nếu không có dòng 5, có tránh tự thêm câu hỏi cuối không?
-- [Pha 1] Nếu có dòng 6, câu chốt có giữ đầy đủ thông điệp dòng 6 và nằm cuối lời đọc không? Nếu không có dòng 6, có tránh tự thêm câu chốt không?
+- [Pha 1] Nếu có dòng 5, đã triển khai đúng nội dung và có câu hỏi cuối (ưu tiên câu hỏi gọn trả lời một từ trong ~3 giây cuối và nối vòng lặp tự nhiên khi phù hợp), giữ phần kết tự nhiên không thêm CTA sáo rỗng kiểu AI và không tiết lộ đáp án chưa? Nếu không có dòng 5, có tránh tự thêm câu hỏi cuối không?
+- [Pha 1] Nếu có dòng 6, câu chốt có giữ đầy đủ thông điệp dòng 6, giữ giọng tự nhiên không thêm CTA sáo rỗng và nằm cuối lời đọc không? Nếu không có dòng 6, có tránh tự thêm câu chốt không?
 - [Pha 2] Khi ghép lời đọc các cảnh theo thứ tự, có giữ nguyên toàn bộ lời đọc đã duyệt không?
 - [Pha 2] Nếu có dòng 5 hoặc dòng 6, cảnh cuối đã chứa trọn phần tương ứng chưa?
 - [Pha 2] Nếu có dòng 5, `visual_intent` cảnh cuối đã ghi rõ việc hiện câu hỏi và không hiển thị đáp án chưa?

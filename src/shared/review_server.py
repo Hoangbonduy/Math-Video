@@ -241,7 +241,9 @@ class Handler(BaseHTTPRequestHandler):
                 if name=='scene_config.json': config=read(component['path'])
         return dict(script=content.get('script',{}),brief=state.get('brief') or content.get('brief',{}),
                     sources=research.get('sources',[]),
-                    duration_estimate=content.get('duration_estimate',{}),designs=designs,
+                    duration_estimate=content.get('duration_estimate',{}),
+                    judge=content.get('judge') or script.get('judge') or {},
+                    designs=designs,
                     render=config.get('render',{}))
     def _media(self,path):
         target=store.project_path(self.server.root,path)

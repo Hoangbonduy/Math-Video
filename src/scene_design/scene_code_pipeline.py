@@ -32,38 +32,79 @@ def validate_plan(plan,context):
     return plan_validation.validate(plan,context)
 
 
+def _slim_script(script,has_handoff):
+    if not isinstance(script,dict):
+        return script
+    out={}
+    for k,v in script.items():
+        if k=='claims' or (has_handoff and k=='global_visuals'):
+            continue
+        if k=='scenes':
+            out['scenes']=[
+                {sk:s[sk] for sk in ('scene_id','narration','visual_intent') if sk in s}
+                for s in (v if isinstance(v,list) else [])
+                if isinstance(s,dict)
+            ]
+        elif k in ('title','main_idea','global_visuals') or not isinstance(v,(dict,list)):
+            out[k]=v
+    return out
+
+
+def _slim_capabilities(caps,minimal=False):
+    if not isinstance(caps,dict):
+        return caps
+    if minimal:
+        return {k:caps[k] for k in ('frame_contract','components','apis','imports') if k in caps}
+    out=dict(caps)
+    if isinstance(out.get('runtime'),dict):
+        out['runtime']={k:v for k,v in out['runtime'].items() if k not in ('node','python','browser')}
+    return out
+
+
+def _slim_context(context,*,for_plan=False,repair_round=0):
+    slim=dict(context)
+    slim.pop('render_profile',None)
+    if isinstance(slim.get('brief'),dict):
+        slim['brief']={k:slim['brief'][k] for k in ('language','audience') if k in slim['brief']}
+    if isinstance(slim.get('narration_timing'),dict):
+        slim['narration_timing']={
+            k:slim['narration_timing'][k]
+            for k in ('audio_duration','scene_gap','target_seconds')
+            if k in slim['narration_timing']
+        }
+    has_handoff=bool(slim.get('visual_handoff'))
+    if 'script' in slim:
+        slim['script']=_slim_script(slim['script'],has_handoff)
+    if 'system_capabilities' in slim:
+        slim['system_capabilities']=_slim_capabilities(slim['system_capabilities'],minimal=(repair_round>0))
+    if for_plan:
+        for key in ('previous_scene_in_video','opening_scene_in_video'):
+            if isinstance(slim.get(key),dict) and 'code' in slim[key]:
+                slim[key]={k:v for k,v in slim[key].items() if k!='code'}
+    if not for_plan and repair_round>0:
+        for key in ('script','brief','previous_scene_in_video','opening_scene_in_video','selected_references'):
+            slim.pop(key,None)
+    return slim
+
+
 def _plan(session,context,index,previous,issues):
-    plan_context=dict(context,previous_visual_plan=previous,issues=issues)
-    for key in ('previous_scene_in_video','opening_scene_in_video'):
-        if isinstance(plan_context.get(key),dict) and 'code' in plan_context[key]:
-            plan_context[key]={k:v for k,v in plan_context[key].items() if k!='code'}
+    plan_context=_slim_context(dict(context,previous_visual_plan=previous,issues=issues),for_plan=True)
     result=_ask(session,f'v3_plan_{index}',
-        'Plan one concrete Axiora 2D YouTube Shorts React/Remotion scene from the approved script and scene visual_intent. Preserve scene_id, '
-        'narration and duration=target_seconds exactly. target_seconds comes from processed TTS audio plus a short scene gap. '
-        'Keep explanatory movement/reveals active through the narration, with no long static final hold. Partition narration into consecutive timed beats with explicit start/end milestones. '
-        'You own the concrete Remotion visual design (metaphors, layout, scale comparisons, colors, object IDs and beat timing) '
-        'for a readable 900 x 1600 logical canvas (exported at 1080 x 1920, 30fps; always write coordinates in 900 x 1600); keep all text/labels/citations strictly inside the Shorts safe zone x=55..783, y=55..1250 '
-        '(leaving >=117px logical / >=140px output right clearance for Shorts UI and >=350px logical / >=420px output bottom clearance for burned-in captions). '
-        'AXIORA 2D SHORTS RULES: '
-        '(1) Frame-0 storytelling (Muc 3 & 8): When is_opening_scene is true, show the complete main subject and situation immediately at frame 0 (mute-readable, opacity 1 from frame 0, no fade-in) with HeroSpring scaling 0.85->1.0 over the first 12 frames. '
-        '(2) HookTitle (Muc 4): When is_opening_scene is true, plan a static 1-line HookTitle (3-7 short words, never repeating narration verbatim, #0B1120 text on #FACC15 pill, fontSize 56 logical, top 180 inside 150..267) visible ONLY frames 0..89 and hidden at frame 90 without shifting main visuals or bouncing. '
-        '(3) Background depth (Muc 5): Choose StageBackground theme matching the topic (math_logic, psychology_brain, everyday_physics) with subtle dot grid (dotOpacity 0.14, lower 0.06 or 0 in dense scenes) and preserve it across scenes. '
-        '(4) Single focal point (Muc 6): Maintain consistent 2D vector style, fonts, layered depth and soft shadows; single main subject occupies ~45-65% width (405-585px); in comparisons keep both sides matching-scale and accent ONLY the detail currently explained. '
-        '(5) Pacing & Simulation (Muc 10 & 11): Introduce a meaningful visual change roughly every 75-90 frames (2.5-3.0s); move camera only when directing eyes to new info. Simulate cause, process and outcome in one shared coordinate frame/example without inventing fake numeric precision for qualitative illustrations. '
-        '(6) Verified source citation (Muc 12): If the scene cites a verified study/model during mechanism explanation (never prematurely in hook, never fabricate unverified claims), plan a CitationBadge (author, year, source) shown 60-90 frames (2-3s) inside x=55..783, y=55..1250. '
-        '(7) Answer & Loop return (Muc 13 & 14): When concluding or when is_closing_scene is true, place side-by-side results inside safe margins, highlight the decisive difference, answer the opening question with conditions if any, and transition layout back toward opening_scene_in_video for a seamless loop. '
-        'If previous_scene_in_video is provided, maintain visual continuity directly from its actual objects, groups and visual_strategy '
-        '(consistent palette, typography scale, shared IDs and ending state). Never ask to send work back to the script agent; '
-        'adapt dense visual ideas into clean, readable motion. '
-        'Describe what appears, moves and what viewers understand; give observable visual criteria. '
-        'Beat times are approximate planning milestones for Remotion code, not verified speech timestamps. '
-        'Do not create acceptance criteria requiring exact seconds/frames or synchronization with recorded narration. '
-        'Timing review checks milestone presence and valid ordered bounds only. '
-        'Declare semantic object IDs and groups. Choose 1..16 public installed APIs (including StageBackground, HookTitle, HeroSpring, CitationBadge where needed) and valid recipe_ids '
-        'for reference lookup. Return the best implementable construction, noting uncertainty in the visual_strategy. '
-        'Visual quality and geometry are judged on a rendered draft; uncertainty is not a reason to refuse a plan. '
-        'Preserve approved content, material relationships and semantic reveal order. Use runtime capabilities. '
-        'Return the supplied JSON schema only.',
+        'Plan one Axiora 2D Shorts Remotion scene from script/visual_intent. '
+        'Preserve scene_id, narration, duration=target_seconds exactly; keep motion/reveals active through narration with consecutive timed beats (start/end milestones, no long hold). '
+        '900x1600 logical canvas (exported 1080x1920, 30fps; coords in 900x1600); keep text/labels/citations in safe zone x=55..783, y=55..1250 (>=117px right, >=350px bottom). '
+        'AXIORA RULES: '
+        '(1) Frame-0 (Muc 3&8): If is_opening_scene, full subject/situation visible at frame 0 (opacity 1, no fade-in), HeroSpring 0.85->1.0 in frames 0..11. '
+        '(2) HookTitle (Muc 4): If is_opening_scene, static 1-line HookTitle (3-7 words, not verbatim narration, #0B1120 on #FACC15, fontSize 56, top 180 in 150..267), frames 0..89, hidden at 90 without shift/bounce. '
+        '(3) Depth (Muc 5): StageBackground theme (math_logic, psychology_brain, everyday_physics), dotOpacity 0.14 (0.06/0 if dense), keep across scenes. '
+        '(4) Focal (Muc 6): 2D vector style, fonts, layered depth/shadows; single subject ~45-65% width (405-585px); matching-scale comparisons, accent active detail only. '
+        '(5) Pacing & Sim (Muc 10&11): Visual change every 75-90 frames (2.5-3.0s); camera moves only to direct eyes; simulate cause-process-outcome in shared frame without fake numeric precision. '
+        '(6) Citation (Muc 12): Verified study/model during mechanism explanation only (never premature/fabricated), CitationBadge (author, year, source) 60-90 frames in safe zone. '
+        '(7) Answer & Loop (Muc 13&14): If concluding/is_closing_scene, side-by-side results in safe margins, highlight decisive difference, answer opening question+conditions, transition toward opening_scene_in_video to loop seamlessly. '
+        'Continue from previous_scene_in_video (objects, groups, visual_strategy, palette, scale); never bounce to script agent. '
+        'Observable criteria; beat times are approximate milestones (not exact speech sync). '
+        'Declare semantic objects[].id and groups[].members (every member must exist in objects[].id), beats[].narration_excerpt (joined verbatim == narration), 1..16 APIs (StageBackground, HookTitle, HeroSpring, CitationBadge as needed) & valid recipe_ids; return best implementable construction (note uncertainty in visual_strategy). '
+        'Return compact single-line JSON (no indentation or extra whitespace) matching the supplied schema.',
         plan_context,PLAN_SCHEMA)
     return plan_validation.prepare(result,context)
 
@@ -73,31 +114,36 @@ def validate_helper_calls(source,references):
 
 
 def _code(session,context,plan,references,index,previous,issues):
+    payload=dict(context,visual_plan=plan,previous_code=previous,issues=issues)
+    history=payload.get('repair_history')
+    if isinstance(history,list) and history and isinstance(history[-1],dict) and history[-1].get('issues')==issues:
+        payload['repair_history']=history[:-1]
+    if index==0:
+        slim_refs=dict(references=references.get('references',[]) if isinstance(references,dict) else [])
+        if isinstance(references,dict) and references.get('missing'):
+            slim_refs['missing']=references['missing']
+        payload['selected_references']=slim_refs
+    else:
+        payload['selected_references']=references
+    code_context=_slim_context(payload,for_plan=False,repair_round=index)
     result=_ask(session,f'v3_code_{index}',
-        'Write a runnable React TSX module exporting GeneratedScene. Import only react, remotion and ./kit. '
-        'Use useCurrentFrame, useVideoConfig, interpolate and spring for deterministic frame-based animation. '
-        'The wrapper owns the Composition, duration, FPS and resolution; do not registerRoot or create a Composition. '
-        'Scene content uses a fixed 900 x 1600 CSS pixel canvas at ALL output resolutions; use absolute positions or SVG viewBox. '
-        'Do not size content using pixel output width or height from useVideoConfig. Use its fps for seconds to frames. '
-        'Use StageBackground, HookTitle, HeroSpring, CitationBadge, Text, Formula (KaTeX tex prop), Panel from ./kit. Track semantic objects using id on kit components or data-object-id on SVG/HTML. '
-        'Use CSS and SVG for animated mathematical/physical geometry, derive dependent objects from a shared parameter. '
-        'SHORTS LAYOUT & MOTION RULES: '
-        'Use readable Vietnamese text >=56 logical pixels for primary titles/labels (compact annotations/citations >=26), and keep ALL text, labels, formulas and CitationBadge inside Shorts safe margins x=55..783, y=55..1250 on the 900 x 1600 canvas (leaving >=117px right clearance and >=350px bottom clearance for captions). '
-        'Use <StageBackground theme="math_logic" | "psychology_brain" | "everyday_physics" dotOpacity={0.14} /> (reduce dotOpacity to 0.06 or 0 in dense scenes). '
-        'NEVER fade in main visuals from opacity 0 at frame 0: keep opacity: 1 from frame 0 and wrap the hero visual in <HeroSpring> (scales 0.85->1.0 in first 12 frames). '
-        'For opening scenes (is_opening_scene=true), render the full situation at frame 0 and place a static single-line <HookTitle top={180}> (3-7 words, #0B1120 on #FACC15, fontSize 56) which auto-hides at frame >= 90 without spring/bounce or shifting main visuals. '
-        'Keep one focal point (45-65% width for single subject, or matching-scale comparison panels with accent color only on active detail, subtle layering/shadows). '
-        'Trigger a meaningful visual change every 75-90 frames; move camera only to guide eyes to new info. Simulate cause-process-outcome in one shared coordinate frame without fake numeric precision when qualitative. '
-        'When citing a verified source during mechanism explanation, render <CitationBadge author=... year=... source=... startFrame=... durationFrames={75} /> (60-90 frames) inside x=55..783, y=55..1250. '
-        'For closing scenes (is_closing_scene=true), show side-by-side conclusion and conditions inside safe margins, and transition the final composition back toward opening_scene_in_video (reuse opening_scene_in_video.code layout/anchors if provided) for a seamless loop. '
-        'Keep geometry and labels distinct, preserve approved narration, first/end states, relationships and semantic reveal order. '
-        'Use storyboard start/end milestones to guide animation; they are estimates and do not require exact speech synchronization. '
-        'Use only inline graphics; no images, audio, video, external URLs, CSS animations, timers, random values, filesystem, network or environment access. '
-        'Use the supplied installed APIs and references. If previous_scene_in_video.code is present, reuse its visual language '
-        '(theme, palette, typography, shared styling and ending state) for seamless continuity across scenes. '
-        'Keep all earlier fixes from previous_code/issues/repair_history. '
-        'Return the supplied JSON schema with runnable source and requires_design_change=false.',
-        dict(context,visual_plan=plan,selected_references=references,previous_code=previous,issues=issues),CODE_SCHEMA)
+        'Write runnable React TSX exporting GeneratedScene. Import only react, remotion, ./kit. '
+        'Use useCurrentFrame, useVideoConfig (fps only; never size to output width/height), interpolate, spring. No registerRoot/Composition. '
+        'Fixed 900x1600 CSS px canvas (absolute coords or SVG viewBox). '
+        'Use ./kit (StageBackground, HookTitle, HeroSpring, CitationBadge, Text, Formula[tex], Panel) with id="..."; on custom SVG/HTML elements MUST use data-object-id="..." (NOT id="..."). '
+        'Animate math/physics geometry in CSS/SVG from shared parameters; inline graphics only (no images, audio, video, URLs, CSS animations, timers, random, fs, net, env). '
+        'SHORTS RULES: '
+        'Keep ALL text/formulas/CitationBadge inside x=55..783, y=55..1250 (>=117px right, >=350px bottom); Vietnamese primary text >=56px, annotations >=26px. '
+        'Use flex column with gap >=20 or non-overlapping bounds so text never overlaps/clips. '
+        '<StageBackground id="stage_bg" theme="math_logic"|"psychology_brain"|"everyday_physics" dotOpacity={0.14} /> (0.06/0 if dense). '
+        'Frame-0 opacity: 1 (no fade-in); wrap hero in <HeroSpring id="hero"> (0.85->1.0 in 12 frames). '
+        'If is_opening_scene, full situation at frame 0 + static 1-line <HookTitle id="hook_title" top={180}> (3-7 words, #0B1120 on #FACC15, fontSize 56) hidden >=90 without bounce/shift. '
+        'Single focal point (45-65% width or matching-scale panels, accent active detail, soft shadows); visual change every 75-90 frames; camera moves only to guide eyes; shared-frame simulation without fake precision. '
+        'Render <CitationBadge author=... year=... source=... startFrame=... durationFrames={75} /> (60-90 frames) in safe zone when citing. '
+        'If is_closing_scene, side-by-side conclusion/conditions in safe zone and loop transition toward opening_scene_in_video.code. '
+        'Reuse previous_scene_in_video.code theme/palette/typography/styling/end state; keep plan milestones (estimates), geometry/labels distinct, and fixes in previous_code/issues/repair_history. '
+        'Return compact single-line JSON with runnable source, requires_design_change=false, and reason="".',
+        code_context,CODE_SCHEMA)
     contract.structure(result,CODE_SCHEMA,'remotion_code')
     # Even a requested design change can carry a useful implementation: validate/run it.
     source=result['source']

@@ -68,6 +68,6 @@ def lookup(api_names, recipe_ids):
         schema_version=REFERENCE_VERSION,
         installed_apis={x: inspected[x] for x in api_names},
         recipes={x: RECIPES[x] for x in recipe_ids},
-        references=[dict(path='remotion/INDEX.md', version=remotion_runtime.info()['version'], content=doc.read_text())],
+        references=[dict(path='remotion/INDEX.md', version=remotion_runtime.info()['version'], content=re.sub(r'\n{3,}', '\n\n', doc.read_text()).strip())],
         missing=[x for x in api_names if not inspected[x]['available']],
     )

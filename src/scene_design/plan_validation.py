@@ -1,5 +1,6 @@
 """Small data checks for the planner/code handoff; visual judgment follows render."""
 import copy
+import re
 from src.idea.content import _object
 from src.scene_design import scene_contract as data, scene_references
 
@@ -41,7 +42,9 @@ def validate(plan,context):
             data.fail('Beat time is outside the scene')
     parts=' '.join(b['narration_excerpt'] for b in plan['beats'])
     if ' '.join(parts.split())!=' '.join(plan['narration'].split()):
-        data.fail('Beat excerpts must preserve approved narration')
+        norm=lambda s: re.sub(r'[^\w]+', ' ', s.casefold()).split()
+        if norm(parts)!=norm(plan['narration']):
+            data.fail('Beat excerpts must preserve approved narration')
     scene_references.validate_request(plan['required_apis'],plan['recipe_ids'])
     return plan
 

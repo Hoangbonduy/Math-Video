@@ -27,8 +27,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def response_text(response):
-    if response.get("model") != get_model():
+def response_text(response, *, expected_model=None):
+    if response.get("model") != (expected_model or get_model()):
         raise WorkflowError("MODEL_MISMATCH", "Response did not come from the configured model")
     try:
         choice = response["choices"][0]

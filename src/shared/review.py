@@ -59,8 +59,8 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
         if artifact.get("origin") == "ai" and decision == "approve":
             if read_seconds is None:
                 raise WorkflowError("READ_DURATION_REQUIRED", "Read this script aloud and provide --read-seconds before approving")
-            if not 30 <= read_seconds <= 60:
-                raise WorkflowError("READ_DURATION_OUT_OF_RANGE", "Measured narration must last 30–60 seconds; request changes instead")
+            if not 25 <= read_seconds <= 60:
+                raise WorkflowError("READ_DURATION_OUT_OF_RANGE", "Measured narration must last 25–60 seconds; request changes instead")
             brief = project.get('brief', {})
             if not brief.get('min_seconds',30) <= read_seconds <= brief.get('max_seconds',60):
                 raise WorkflowError('READ_DURATION_OUT_OF_RANGE', 'Thời gian đọc thử nằm ngoài khoảng thời lượng bạn đã chọn; hãy yêu cầu sửa kịch bản.')

@@ -402,9 +402,13 @@ def _context(root,p,reviews,r,sid):
         elif 'datasets' in override['content']:
             context['effective_math']=[{k:v for k,v in spec.items() if k!='points'} for spec in override['content']['datasets']]
     previous=next((h['designs'][sid] for h in reversed(r.get('round_history',[])) if sid in (h.get('designs') or {})),None)
-    context['previous_design']=store.read_json(root/(previous or baseline['scene_design'])['path'])
+    previous_design=store.read_json(root/(previous or baseline['scene_design'])['path'])
     story_path=(previous or baseline['scene_design']).get('storyboard_path')
-    if story_path: context['previous_storyboard']=store.read_json(store.project_path(root,story_path))
+    if story_path:
+        context['previous_design']={k:v for k,v in previous_design.items() if k!='layout_plan'}
+        context['previous_storyboard']=store.read_json(store.project_path(root,story_path))
+    else:
+        context['previous_design']=previous_design
     if baseline['scene_clip']: context['previous_code']=(root/baseline['scene_clip']['code_path']).read_text()
     if sid in r.get('designs', {}):
         context['target_seconds'] = store.read_json(root/r['designs'][sid]['path'])['duration']

@@ -178,9 +178,15 @@ async def _synthesize(text, path, rate):
     for attempt in range(3):
         checkpoint()
         try:
-            await asyncio.wait_for(edge_tts.Communicate(text, VOICE, rate=rate, boundary='WordBoundary').save(str(path), str(path) + '.words.jsonl'), timeout=90)
+            await asyncio.wait_for(
+                edge_tts.Communicate(
+                    text, VOICE, rate=rate, boundary='WordBoundary',
+                    max_retries=6, retry_delay=0.5,
+                ).save(str(path), str(path) + '.words.jsonl'),
+                timeout=90,
+            )
             return
-        except (edge_tts.exceptions.NoAudioReceived, aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
+        except (edge_tts.exceptions.EdgeTTSException, aiohttp.ClientError, asyncio.TimeoutError, OSError) as exc:
             Path(path).unlink(missing_ok=True)
             Path(str(path) + '.words.jsonl').unlink(missing_ok=True)
             if attempt == 2:

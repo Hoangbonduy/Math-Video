@@ -20,7 +20,24 @@ class LayoutTelemetry:
         self.active_fonts = {}
         self.content_transforms = set()
         self.content_labels = {}
+        self._issue_streaks = {}
         self.frame_profile=profile()
+
+    @staticmethod
+    def _item_opacity(item):
+        """Return max visible opacity from an object snapshot entry."""
+        if 'opacity' in item:
+            return float(item['opacity'])
+        style = item.get('style')
+        if style:
+            best = 0.0
+            for part in style:
+                fill_alpha = max((c[3] for c in part.get('fill', ()) if len(c) >= 4), default=0.0)
+                has_width = max(part.get('stroke_width', ()), default=0.0) > 0
+                stroke_alpha = max((c[3] for c in part.get('stroke', ()) if len(c) >= 4), default=0.0) if has_width else 0.0
+                best = max(best, fill_alpha, stroke_alpha)
+            return best
+        return 1.0
 
     @staticmethod
     def pose(mob):
@@ -118,12 +135,14 @@ class LayoutTelemetry:
                     self.samples.append(row)
         if not objects and self.frame == 0:
             issue([], 'First encoded frame has no visible tracked content', 'Show a visual anchor at t=0', 'timing')
+        persistent_hits = []
         for oid, item in objects.items():
             if item['role']=='background':
                 continue
             a = item['box']
             if a[0]<bounds[0]-.02 or a[1]>bounds[1]+.02 or a[2]<bounds[2]-.02 or a[3]>bounds[3]+.02:
-                issue([oid], 'Rendered object leaves the safe area', 'Adjust shift/scale/path; split the plan if minimum readable text cannot fit')
+                persistent_hits.append((([oid], 'Rendered object leaves the safe area', 'Adjust shift/scale/path; split the plan if minimum readable text cannot fit', 'layout'),
+                                        (oid, 'safe_area')))
             if item.get('font_size',100) < profile()['min_font_size']-.1:
                 issue([oid], 'Rendered font is below the readability minimum',
                       f'Measured font_size={item["font_size"]}; minimum={profile()["min_font_size"]}. '
@@ -150,12 +169,26 @@ class LayoutTelemetry:
                     candidate([aid,bid],'Possible rendered geometry overlap; inspect actual visible paths')
         labels = [(oid,item) for oid,item in objects.items() if item['role'] in ('text','formula')]
         for i,(aid,a) in enumerate(labels):
+            if self._item_opacity(a) < 0.35:
+                continue
             for bid,b in labels[i+1:]:
+                if self._item_opacity(b) < 0.35:
+                    continue
                 if bid in a['overlap_with'] or aid in b['overlap_with']:
                     continue
                 x,y=a['box'],b['box']
                 if min(x[1],y[1])-max(x[0],y[0])>.02 and min(x[3],y[3])-max(x[2],y[2])>.02:
-                    issue([aid,bid], 'Rendered text bounding boxes overlap', 'Change buff/shift/visibility or motion timing')
+                    persistent_hits.append((([aid,bid], 'Rendered text bounding boxes overlap', 'Change buff/shift/visibility or motion timing', 'layout'),
+                                            (tuple(sorted((aid, bid))), 'text_overlap')))
+        active_keys = set()
+        for issue_args, streak_key in persistent_hits:
+            active_keys.add(streak_key)
+            self._issue_streaks[streak_key] = self._issue_streaks.get(streak_key, 0) + count
+            if self._issue_streaks[streak_key] >= 4:
+                issue(*issue_args)
+        for streak_key in list(self._issue_streaks):
+            if streak_key not in active_keys:
+                del self._issue_streaks[streak_key]
         geometry = {k:v['box'] for k,v in objects.items() if v['role']!='background'}
         if self.previous is not None and self.frame/self.fps<=.8 and geometry!=self.previous:
             self.early_motion = True
