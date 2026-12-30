@@ -1,6 +1,7 @@
 """Version-specific decisions, recorded in the workflow's shared transaction."""
 
 import math
+from src.shared.video_mode import mode_of
 from src.shared import _workflow_store as store
 from src.shared import workflow
 from src.shared._workflow_store import WorkflowError
@@ -54,15 +55,15 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
                 raise WorkflowError("STALE_REVIEW", "Reload the motion preview")
             request["preview_sha256"] = expected_preview_sha256
         if read_seconds is not None:
-            if artifact.get("origin") != "ai" or type(read_seconds) not in (int, float) or not math.isfinite(read_seconds) or read_seconds <= 0:
-                raise WorkflowError("INVALID_READ_CHECK", "Read time must be finite, positive and refer to an AI script")
-        if artifact.get("origin") == "ai" and decision == "approve":
+            if not workflow.requires_read_check(artifact) or type(read_seconds) not in (int, float) or not math.isfinite(read_seconds) or read_seconds <= 0:
+                raise WorkflowError("INVALID_READ_CHECK", "Read time must be finite, positive and refer to a structured script")
+        if workflow.requires_read_check(artifact) and decision == "approve":
             if read_seconds is None:
                 raise WorkflowError("READ_DURATION_REQUIRED", "Read this script aloud and provide --read-seconds before approving")
-            if not 25 <= read_seconds <= 60:
-                raise WorkflowError("READ_DURATION_OUT_OF_RANGE", "Measured narration must last 25–60 seconds; request changes instead")
-            brief = project.get('brief', {})
-            if not brief.get('min_seconds',30) <= read_seconds <= brief.get('max_seconds',60):
+            policy = mode_of(project)
+            policy.require_duration(read_seconds, "Thời gian đọc thử")
+            brief = project.get("brief", {})
+            if not brief.get("min_seconds", policy.minimum) <= read_seconds <= brief.get("max_seconds", policy.maximum):
                 raise WorkflowError('READ_DURATION_OUT_OF_RANGE', 'Thời gian đọc thử nằm ngoài khoảng thời lượng bạn đã chọn; hãy yêu cầu sửa kịch bản.')
         if request["decision"] is not None:
             if (request["decision"] == decision and request["feedback"] == feedback
@@ -70,7 +71,7 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
                 # A historical replay acknowledges the old decision only. It
                 # cannot approve a replacement or advance the current stage.
                 workflow._verify(root, artifact)
-                if artifact.get('origin') == 'ai' and decision == 'approve':
+                if workflow.requires_read_check(artifact) and decision == 'approve':
                     if 'approval_binding' not in artifact:
                         # Only an explicit repeat of the same measured approval may
                         # seal a legacy artifact. Loading/generating never adopts it.
@@ -116,7 +117,7 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
                        decision=decision, feedback=feedback, decided_at=workflow._now())
         if read_seconds is not None:
             request["read_check"] = dict(seconds=read_seconds, sha256=artifact["sha256"])
-        if artifact.get('origin') == 'ai' and decision == 'approve':
+        if workflow.requires_read_check(artifact) and decision == 'approve':
             artifact['approval_binding'] = workflow._approval_snapshot(artifact, request)
         if stage == "scene_design" and decision == "approve":
             project.get("scene_pauses", {}).pop(scene_id, None)

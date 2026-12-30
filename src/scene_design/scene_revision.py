@@ -10,7 +10,7 @@ from src.shared import _workflow_store as store
 from src.shared._workflow_store import WorkflowError
 from src.shared import workflow as wf
 from src.scene_design import scene_generation as sg
-from src.shared.ai_config import get_model
+from src.shared.ai_config import get_scene_model as get_model
 from src.idea.content import _object, parse_object
 from src.shared.job_session import Session, _job_lock, _json_bytes, _now, _used
 from src.shared.ai_utils import response_text, redact
@@ -259,7 +259,7 @@ def resume_revision(project_dir,revision_id,*,retry_uncertain=None):
                     'Do not infer shared math from equal values. Explain what changes and what remains. '
                     'resource_updates contains replacements for changed shared JSON resources: resource_id plus content_json. '
                     'For v1 math, replacement uses datasets with expression,variable,start,end,count,unit,id (points are recomputed). For schema_version=2 data, replacement datasets must preserve the full graph schema including id,object_id,expression,variable,x_min,x_max,y_min,y_max,samples. '
-                    'Style replacement uses the same config keys. Never provide arbitrary file paths or image bytes. Empty array for local/code-only changes.',context),schema=PLAN_SCHEMA)))
+                    'Style replacement uses the same config keys. Never provide arbitrary file paths or image bytes. Empty array for local/code-only changes.',context),schema=PLAN_SCHEMA), expected_model=session.client.model))
                 schema_check(result,PLAN_SCHEMA)
                 if not set(result['categories'])<=set(('code','layout','text','motion','data','image')) or not result['categories']:
                     raise WorkflowError('INVALID_REVISION_PLAN','Unknown change category')

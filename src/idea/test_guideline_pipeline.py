@@ -24,7 +24,7 @@ from src.shared.ai_config import MODEL, normalize_brief
 from src.shared.job_session import Session
 from src.shared.review import record_review
 from src.shared.workflow import create_project, get_status, run_workflow
-from tests.ai_support import FakeCodex, fake_fetch
+from tests.ai_support import FakeCodex, fake_fetch, use_quote_ids
 
 CLOSING = 'Đăng ký kênh Axiora để biết thêm chi tiết.'
 QUESTION = 'Bạn cần gấp thêm mấy lần để đi xa gấp đôi?'
@@ -120,6 +120,9 @@ def critique_fixture(narration=None, passed=True, *, naturalness=None, clarity=N
 
 
 class GuidelineRouter(FakeCodex):
+    def narration_fixture(self, draft, context):
+        return use_quote_ids(draft_fixture(), context)
+
     def complete(self, payload):
         result = super().complete(payload)
         if not payload.get('search'):
@@ -140,10 +143,8 @@ class GuidelineRouter(FakeCodex):
                 value['scenes'] = [dict(scene_id=f's{index+1}', narration=' '.join(group),
                     visual_intent='Hiện chữ: ' + QUESTION + ' Không hiển thị đáp án. Hình tiếp tục chuyển động trong lúc đọc câu chốt.', claim_refs=['claim_01'])
                     for index, group in enumerate(groups)]
-            elif 'needs_research' in schema:
-                return result
             else:
-                value = draft_fixture()
+                return result
             if 'global_visuals' in schema:
                 value = visual_script_fixture(value)
             result['choices'][0]['message']['content'] = json.dumps(value, ensure_ascii=False)
@@ -292,7 +293,9 @@ class GuidelineChecks(unittest.TestCase):
                 validate_critique(critique, draft, sources(), brief_fixture())
         ok = critique_fixture(draft_fixture()['narration'], naturalness=81, clarity=81)
         ok['checks'][1].update(passed=False, reason='Nhắc nhẹ')
-        validate_critique(ok, draft_fixture(), sources(), brief_fixture())
+        with self.assertRaises(store.WorkflowError):
+            validate_critique(ok, draft_fixture(), sources(), brief_fixture())
+        validate_critique(ok, draft_fixture(), sources(), brief_fixture(), raise_on_fail=False)
 
     def test_critic_revision_requires_a_second_judgment(self):
         draft = draft_fixture()
@@ -316,9 +319,11 @@ class GuidelinePipeline(unittest.TestCase):
         self.temp = TemporaryDirectory(prefix='guideline-pipeline-')
         self.addCleanup(self.temp.cleanup)
         self.project = Path(self.temp.name) / 'video'
+        env = patch.dict(os.environ, AI_BACKEND='codex', CODEX_MODEL=MODEL)
+        env.start()
+        self.addCleanup(env.stop)
         self.router = GuidelineRouter()
-        self.patches = [patch.dict(os.environ, AI_BACKEND='codex', CODEX_MODEL=MODEL),
-                        patch('src.idea.generation.CLIENT_FACTORY', return_value=self.router),
+        self.patches = [patch('src.idea.generation.CLIENT_FACTORY', return_value=self.router),
                         patch('src.idea.research.search_wikipedia', return_value=[]),
                         patch('src.idea.research.fetch_html', side_effect=source_fetch)]
         for item in self.patches:
@@ -333,7 +338,7 @@ class GuidelinePipeline(unittest.TestCase):
         self.assertEqual(state['status'], 'awaiting_review')
         directory = self.directory(state)
         job = store.read_json(directory / 'job.json')
-        self.assertEqual([call['phase'] for call in job['calls']], ['search', 'narration', 'critic', 'draft'])
+        self.assertEqual([call['phase'] for call in job['calls']], ['search', 'narration', 'critic', 'narration_revision_1', 'draft'])
         self.assertEqual(job['input']['guidelines_sha256'], rules.load_guidelines()[1])
         approved = store.read_json(directory / 'approved_narration.json')
         script = store.read_json(directory / 'script.json')['script']
@@ -351,23 +356,24 @@ class GuidelinePipeline(unittest.TestCase):
         self.assertIn('Độ tự nhiên 90% · Độ dễ hiểu 90%', exported)
         judge_req = next(req for req in self.router.requests
                          if req.get('schema') and 'naturalness_score' in req['schema']['properties'])
-        self.assertEqual(judge_req['model'], 'gpt-6.1-sol')
-        self.assertEqual(judge_req['reasoning_effort'], 'medium')
+        from src.shared.ai_config import model_settings
+        self.assertEqual(judge_req['model'], model_settings()['judge_model'])
+        self.assertEqual(judge_req['reasoning_effort'], model_settings()['judge_reasoning_effort'])
         web_text = Path(__file__).with_name('web.js').read_text()
         self.assertIn('Độ tự nhiên ', web_text)
         self.assertIn('Độ dễ hiểu ', web_text)
         run_workflow(self.project, ai=True)
-        self.assertEqual(len(self.router.requests), 4)
+        self.assertEqual(len(self.router.requests), 5)
 
-    def test_resume_after_critic_uses_snapshot_and_never_repeats_calls(self):
+    def test_resume_after_sol_uses_snapshot_and_never_repeats_calls(self):
         with patch('src.idea.generation.editing_messages', side_effect=store.WorkflowError('TEST_STOP', 'Pause')):
             with self.assertRaisesRegex(store.WorkflowError, 'TEST_STOP'):
                 run_workflow(self.project, ai=True)
-        self.assertEqual(len(self.router.requests), 3)
+        self.assertEqual(len(self.router.requests), 4)
         with patch('src.idea.generation.load_guidelines', wraps=rules.load_guidelines):
             state = run_workflow(self.project, ai=True)
         self.assertEqual(state['status'], 'awaiting_review')
-        self.assertEqual(len(self.router.requests), 4)
+        self.assertEqual(len(self.router.requests), 5)
         self.assertEqual(self.router.preflights, 1)
 
     def test_visual_edits_preserve_globals_and_reject_incomplete_handoff_before_writing(self):
@@ -401,7 +407,7 @@ class GuidelinePipeline(unittest.TestCase):
         with self.assertRaises(store.WorkflowError):
             run_workflow(self.project, ai=True)
         self.assertFalse(get_status(self.project)['artifacts'])
-        self.assertEqual(len(self.router.requests), 6)
+        self.assertEqual(len(self.router.requests), 7)
 
     def test_new_guidelines_change_next_job_fingerprint(self):
         first = run_workflow(self.project, ai=True)
@@ -428,9 +434,9 @@ class GuidelinePipeline(unittest.TestCase):
             with self.assertRaisesRegex(store.WorkflowError, 'từng ký tự'):
                 run_workflow(self.project, ai=True)
             self.assertFalse(get_status(self.project)['artifacts'])
-            self.assertEqual(len(self.router.requests), 6)
+            self.assertEqual(len(self.router.requests), 7)
 
-    def test_critic_failure_and_revised_candidate_are_rejudged_before_slicing(self):
+    def test_failed_judge_checks_inform_sol_and_do_not_block_submission(self):
         complete = self.router.complete
         rejected = []
         revised = draft_fixture()['narration'].replace(LINES[3], 'Cứ thế, độ dày tăng nhanh sau những lần gấp tiếp theo.')
@@ -455,16 +461,19 @@ class GuidelinePipeline(unittest.TestCase):
         directory = self.directory(state)
         job = store.read_json(directory / 'job.json')
         self.assertEqual([call['phase'] for call in job['calls']],
-                         ['search', 'narration', 'critic', 'narration_revision_1', 'critic_revision_1', 'draft'])
+                         ['search', 'narration', 'critic', 'narration_revision_1', 'draft'])
         self.assertNotEqual(store.read_json(directory / 'narration_draft.json')['narration'],
                             store.read_json(directory / 'approved_narration.json')['narration'])
-        self.assertEqual(store.read_json(directory / 'script.json')['judge']['revisions'], 1)
+        judge = store.read_json(directory / 'script.json')['judge']
+        self.assertEqual(judge['applies_to'], 'initial_draft')
+        self.assertFalse(judge['passed'])
+        self.assertEqual(state['status'], 'awaiting_review')
         # Replay the entire pipeline from cached calls.
         from src.idea.generation import _produce
         _produce(Session(directory, job, self.router), 'Gấp giấy', brief_fixture())
-        self.assertEqual(len(self.router.requests), 6)
+        self.assertEqual(len(self.router.requests), 5)
 
-    def test_revision_with_research_and_one_repair_uses_six_calls(self):
+    def test_revision_with_research_and_one_repair_uses_five_calls(self):
         run_workflow(self.project, ai=True)
         record_review(self.project, 'script', 'v001', 'request_changes', feedback='Thêm nguồn mới')
         self.router.needs_research = True
@@ -479,10 +488,10 @@ class GuidelinePipeline(unittest.TestCase):
         self.router.complete = break_once
         state = run_workflow(self.project, ai=True)
         self.assertEqual(state['status'], 'awaiting_review')
-        self.assertEqual(state['generation']['request_count'], 6)
+        self.assertEqual(state['generation']['request_count'], 5)
         self.assertEqual(state['pending_reviews'][0]['version'], 'v002')
 
-    def test_wikipedia_first_skips_llm_search_and_caps_judge_revisions_at_two(self):
+    def test_wikipedia_first_skips_llm_search_and_caps_narration_attempts_at_two(self):
         wiki = [dict(source_fetch('https://en.wikipedia.org/wiki/Paper_folding'),
                      source_id='source_01', discovery='wikipedia_api')]
         complete = self.router.complete
@@ -494,10 +503,8 @@ class GuidelinePipeline(unittest.TestCase):
                 props = payload['schema']['properties']
                 if 'naturalness_score' in props:
                     judge_calls[0] += 1
-                    n = 75 if judge_calls[0] == 1 else (79 if judge_calls[0] == 2 else 80)
-                    c = 78 if judge_calls[0] == 1 else (80 if judge_calls[0] == 2 else 79)
                     result['choices'][0]['message']['content'] = json.dumps(
-                        critique_fixture(None, True, naturalness=n, clarity=c,
+                        critique_fixture(None, True, naturalness=75, clarity=78,
                                          suggestions='Cần tự nhiên và dễ hiểu hơn.'),
                         ensure_ascii=False,
                     )
@@ -512,13 +519,14 @@ class GuidelinePipeline(unittest.TestCase):
         directory = self.directory(state)
         job = store.read_json(directory / 'job.json')
         self.assertEqual([call['phase'] for call in job['calls']], [
-            'narration', 'critic', 'narration_revision_1', 'critic_revision_1',
-            'narration_revision_2', 'critic_revision_2', 'draft'])
-        self.assertEqual(len(self.router.requests), 7)
+            'narration', 'critic', 'narration_revision_1', 'draft'])
+        self.assertEqual(job['calls'][2]['requested_model'], 'gpt-6.2-sol')
+        self.assertEqual(len(self.router.requests), 4)
+        self.assertEqual(judge_calls[0], 1)
         script_bundle = store.read_json(directory / 'script.json')
-        self.assertEqual(script_bundle['judge']['revisions'], 2)
-        self.assertEqual((script_bundle['judge']['naturalness_score'], script_bundle['judge']['clarity_score']), (80, 79))
-        self.assertIn('Độ tự nhiên 80% · Độ dễ hiểu 79% · sau 2 lượt sửa.', (directory / 'script.md').read_text())
+        self.assertEqual(script_bundle['judge']['applies_to'], 'initial_draft')
+        self.assertEqual((script_bundle['judge']['naturalness_score'], script_bundle['judge']['clarity_score']), (75, 78))
+        self.assertIn('Điểm bản nháp trước khi Sol sửa', (directory / 'script.md').read_text())
 
 
 
@@ -563,10 +571,10 @@ class AxioraShortsGuidelineTests(unittest.TestCase):
                          narration_messages('Đi dưới mưa', brief, sources()),
                          critic_messages('Đi dưới mưa', brief, draft)):
             prompt = messages[0]['content']
-            self.assertIn('30–35 giây', prompt)
+            self.assertIn('25–30 giây', prompt)
             self.assertIn('frame 0', prompt)
             self.assertIn('lựa chọn đối lập', prompt)
-            self.assertIn('giây 5–8', prompt)
+            self.assertIn('giây 0–3', prompt)
             self.assertIn('phản trực giác', prompt)
             self.assertIn('tác giả, năm', prompt)
             self.assertIn('giải thích cơ chế', prompt)
@@ -601,8 +609,9 @@ class AxioraShortsGuidelineTests(unittest.TestCase):
     def test_thirty_to_thirty_five_seconds_duration_and_presets(self):
         from src.idea.service import RECOMMENDED_SHORTS_DURATION, default_values, duration_presets
 
-        self.assertEqual(default_values()['duration'], '30–60 giây')
-        self.assertEqual(RECOMMENDED_SHORTS_DURATION, '30–35 giây')
+        with unittest.mock.patch('pathlib.Path.exists', return_value=False):
+            self.assertEqual(default_values()['duration'], '25–30 giây')
+        self.assertEqual(RECOMMENDED_SHORTS_DURATION, '25–30 giây')
         self.assertIn('30–35 giây', [item['value'] for item in duration_presets()])
 
         idea, raw_brief = inputs(dict(topic='Đi dưới mưa', goal=GOAL, duration='30–35 giây'))

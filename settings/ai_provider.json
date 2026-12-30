@@ -2,7 +2,11 @@
   "backend": "codex",
   "codex": {
     "model": "gpt-6.1-terra",
-    "reasoning_effort": "high",
-    "timeout_seconds": 600
+    "reasoning_effort": "xhigh",
+    "timeout_seconds": 600,
+    "judge_model": "gpt-6.2-sol",
+    "judge_reasoning_effort": "high",
+    "scene_model": "gpt-6.2-sol",
+    "scene_reasoning_effort": "medium"
   }
 }

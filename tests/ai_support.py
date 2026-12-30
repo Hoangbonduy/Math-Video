@@ -30,6 +30,16 @@ def fake_fetch(url):
                 retrieved_at='2026-10-23T00:00:00+00:00', truncated=False, status='success')
 
 
+def use_quote_ids(draft, context):
+    for claim in draft['claims']:
+        for ref in claim['evidence']:
+            choices = context['evidence_quotes'][ref['source_id']]
+            quote_id = next(key for key, quote in choices.items() if quote == ref['quote'])
+            ref['quote_id'] = quote_id
+            del ref['quote']
+    return draft
+
+
 class FakeCodex(CodexClient):
     def __init__(self):
         super().__init__()
@@ -49,6 +59,9 @@ class FakeCodex(CodexClient):
 
     def search_pricing(self):
         return dict(billing_source='codex_subscription')
+
+    def narration_fixture(self, draft, context):
+        return use_quote_ids(draft, context)
 
     def complete(self, payload):
         self.requests.append(copy.deepcopy(payload))
@@ -92,6 +105,7 @@ class FakeCodex(CodexClient):
                 if 'narration' in payload['schema']['properties']:
                     script=dict(title=script['title'],main_idea=script['main_idea'],claims=script['claims'],
                                 narration=' '.join(scene['narration'] for scene in script['scenes']))
+                    script = self.narration_fixture(script, context)
                 elif 'scenes' in payload['schema']['properties']:
                     draft=context.get('narration_draft')
                     if draft:

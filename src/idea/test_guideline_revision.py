@@ -165,13 +165,14 @@ class PhaseRepairTests(unittest.TestCase):
         directory = self.directory(state)
         job = store.read_json(directory / 'job.json')
         self.assertEqual([call['phase'] for call in job['calls']], [
-            'search', 'narration', 'narration_repair_1', 'critic',
+            'search', 'narration', 'narration_repair_1',
             'draft', 'draft_repair_1', 'draft_repair_2'])
+        self.assertEqual(job['calls'][2]['requested_model'], 'gpt-6.2-sol')
         self.assertEqual(job['max_requests'], MAX_PIPELINE_REQUESTS)
-        self.assertEqual(len(self.router.requests), 7)
+        self.assertEqual(len(self.router.requests), 6)
         _produce(Session(directory, job, self.router, max_requests=job['max_requests']),
                  'Gấp giấy', brief_fixture())
-        self.assertEqual(len(self.router.requests), 7)
+        self.assertEqual(len(self.router.requests), 6)
 
     def test_revision_can_use_both_full_quotas_within_nine_requests(self):
         run_workflow(self.project, ai=True)
@@ -180,19 +181,20 @@ class PhaseRepairTests(unittest.TestCase):
         self.install_failures(narration=1, draft=2)
         state = run_workflow(self.project, ai=True)
         self.assertEqual(state['status'], 'awaiting_review')
-        self.assertEqual(state['generation']['request_count'], 8)
+        self.assertEqual(state['generation']['request_count'], 7)
         self.assertLessEqual(state['generation']['request_count'], state['generation']['max_requests'])
 
-    def test_narration_and_critic_share_only_the_phase_one_quota(self):
+    def test_sol_recovers_unusable_terra_draft_without_a_third_writer_call(self):
         self.install_failures(narration=1, critic=1, draft=2)
         state = run_workflow(self.project, ai=True)
         job = store.read_json(self.directory(state) / 'job.json')
         phases = [call['phase'] for call in job['calls']]
         self.assertIn('narration_repair_1', phases)
-        self.assertIn('critic_repair_1', phases)
+        self.assertNotIn('critic', phases)
+        self.assertNotIn('narration_revision_1', phases)
         self.assertIn('draft_repair_1', phases)
         self.assertIn('draft_repair_2', phases)
-        self.assertEqual(len(phases), 8)
+        self.assertEqual(len(phases), 6)
 
     def test_more_than_two_repairs_in_one_phase_stops_without_repeating_calls(self):
         expected = dict(

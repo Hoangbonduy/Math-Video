@@ -10,7 +10,7 @@ from src.scene_design import scene_render_v2
 from src.scene_design import scene_drafts
 from src.shared._workflow_store import WorkflowError
 from src.shared.job_session import _job_lock, _now
-from src.shared.ai_config import get_model,get_backend
+from src.shared.ai_config import get_scene_model as get_model,get_backend
 
 
 def fit_labels(design,fps=12,assets=()):

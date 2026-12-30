@@ -74,3 +74,5 @@ button.danger-button:hover:not(:disabled){color:#8c2020;border-color:#cd8787;bac
 .scene-agent-activity h4{margin:12px 0 6px}
 
 .scene-agent-activity li>small{display:block;margin-top:4px}
+.media-controls{padding:12px 17px;border-top:1px solid var(--line)}
+.media-controls .field{margin:8px 0}.media-controls button{margin-top:12px}

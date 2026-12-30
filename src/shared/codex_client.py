@@ -86,8 +86,10 @@ def _write_minified_json(path, data):
 class CodexClient:
     billing_source = BILLING
 
-    def __init__(self, *, vision=False):
-        self.model = get_model()
+    def __init__(self, *, vision=False, scene=False):
+        from src.shared.ai_config import get_scene_model
+        self.scene = scene
+        self.model = get_scene_model() if scene else get_model()
         self.vision = vision
 
     def preflight(self, *, search=True):
@@ -108,8 +110,11 @@ class CodexClient:
     def payload(self, messages, pricing, *, schema=None, search=False, model=None, reasoning_effort=None):
         data = dict(model=model or self.model, messages=messages, schema=SEARCH_SCHEMA if search else schema,
                     search=search, billing_source=BILLING, vision=self.vision)
-        if reasoning_effort:
-            data['reasoning_effort'] = reasoning_effort
+        config = codex_settings()
+        default_effort = config.get('reasoning_effort', 'medium')
+        if self.scene:
+            default_effort = config.get('scene_reasoning_effort', default_effort)
+        data['reasoning_effort'] = reasoning_effort or default_effort
         return data
 
     def reserve(self, payload, pricing):

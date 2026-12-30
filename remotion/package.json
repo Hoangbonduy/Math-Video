@@ -1,0 +1,28 @@
+{
+  "name": "math-video-remotion",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "studio": "remotion studio src/index.tsx",
+    "check": "tsc --noEmit",
+    "browser": "remotion browser ensure",
+    "render:example": "remotion render src/index.tsx GeneratedScene out/example.mp4"
+  },
+  "dependencies": {
+    "remotion": "4.0.549",
+    "@remotion/cli": "4.0.549",
+    "@remotion/bundler": "4.0.549",
+    "@remotion/renderer": "4.0.549",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "katex": "0.16.22",
+    "typescript": "5.9.3",
+    "@types/react": "19.2.7",
+    "@types/react-dom": "19.2.3",
+    "@types/katex": "0.16.7"
+  }
+}

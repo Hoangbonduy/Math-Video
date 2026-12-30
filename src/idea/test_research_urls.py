@@ -5,8 +5,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
-from src.idea.research import citations, collect_sources
+from src.idea.research import PageText, _challenge_page, citations, collect_sources, fetch_html, search_wikipedia
 from src.shared._workflow_store import WorkflowError
 
 
@@ -71,7 +72,6 @@ class ResearchURLTests(unittest.TestCase):
         self.assertEqual(response_text(resp, expected_model='gpt-6.1-sol'), '{"ok": true}')
 
     def test_wikipedia_search_rejects_off_topic_extracts(self):
-        from src.idea.research import search_wikipedia
         def fake_wiki(api_url, params, timeout):
             if params.get('list') == 'search':
                 return dict(query=dict(search=[dict(title='Hoa Kỳ')]))
@@ -81,6 +81,59 @@ class ResearchURLTests(unittest.TestCase):
             )}))
         with patch('src.idea.research._wiki_get_json', side_effect=fake_wiki):
             self.assertEqual(search_wikipedia('Tại sao ĐỔI CỬA lại thắng gấp đôi? (Nghịch lý 3 cánh cửa)'), [])
+
+
+    def test_wikipedia_search_uses_named_concept_from_requirements(self):
+        def fake_wiki(api_url, params, timeout):
+            if params.get('list') == 'search':
+                if params['srsearch'].casefold() == 'cocktail party':
+                    return dict(query=dict(search=[dict(title='Cocktail party effect')]))
+                return dict(query=dict(search=[]))
+            return dict(query=dict(pages={'1': dict(
+                title='Cocktail party effect',
+                fullurl='https://en.wikipedia.org/wiki/Cocktail_party_effect',
+                extract=('The cocktail party effect is the brain ability to focus on one speaker '
+                         'in a noisy environment while detecting personally meaningful information. ') * 2,
+            )}))
+        with patch('src.idea.research._wiki_get_json', side_effect=fake_wiki):
+            found = search_wikipedia(
+                'Why can I hear my name in a noisy crowd?',
+                dict(requirements='This is the Cocktail Party effect in auditory attention.'),
+            )
+        self.assertEqual(found[0]['title'], 'Cocktail party effect')
+
+    def test_fetch_html_accepts_valid_203_response(self):
+        class Response:
+            status = 203
+
+            def getheader(self, name, default=''):
+                return 'text/html; charset=utf-8' if name == 'Content-Type' else default
+
+            def read(self, limit):
+                return b'<title>Research article</title><p>' + (b'Independent evidence. ' * 20) + b'</p>'
+
+        class Connection:
+            def request(self, *args, **kwargs):
+                pass
+
+            def getresponse(self):
+                return Response()
+
+            def close(self):
+                pass
+
+        url = 'https://example.org/article'
+        with patch('src.idea.research._public_target', return_value=(urlsplit(url), 443, '8.8.8.8')):
+            with patch('src.idea.research.http.client.HTTPSConnection', return_value=Connection()):
+                source = fetch_html(url)
+        self.assertEqual(source['title'], 'Research article')
+        self.assertGreaterEqual(len(source['text']), 200)
+
+    def test_challenge_page_is_not_treated_as_source_content(self):
+        parser = PageText()
+        parser.feed('<title>Checking your browser</title><p>Verify you are human with reCAPTCHA</p>')
+        self.assertTrue(_challenge_page(' '.join(parser.title), ' '.join(parser.parts)))
+        self.assertFalse(_challenge_page('Research article', 'A scientific explanation without an access challenge.'))
 
 
 if __name__ == '__main__':

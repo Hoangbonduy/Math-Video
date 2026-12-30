@@ -8,6 +8,12 @@ def create_text_client():
     return CodexClient()
 
 
+def create_scene_client():
+    from src.shared.codex_client import CodexClient
+    get_backend()
+    return CodexClient(scene=True)
+
+
 SUBSCRIPTION_SOURCES = ('codex_subscription',)
 
 

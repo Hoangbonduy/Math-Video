@@ -4,6 +4,7 @@ from src.shared.paths import PROJECT_ROOT
 from src.idea.guidelines import GOAL_MARKER
 import copy
 import re
+from src.shared.video_mode import mode_of
 
 from src.shared import _workflow_store as store
 from src.shared import workflow as wf
@@ -12,11 +13,12 @@ from src.shared.ai_config import normalize_brief
 from src.scene_design.design import DEFAULT_CONFIG
 
 FIELDS = ('topic', 'goal', 'audience', 'duration', 'expression', 'style', 'format', 'reference')
-RECOMMENDED_SHORTS_DURATION = '30–35 giây'
+RECOMMENDED_SHORTS_DURATION = '25–30 giây'
 DURATION_PRESETS = (
+    dict(value=RECOMMENDED_SHORTS_DURATION, label='25–30 giây (Khuyến nghị Shorts 2D)'),
     dict(value='25–35 giây', label='25–35 giây'),
     dict(value='25–60 giây', label='25–60 giây'),
-    dict(value='30–35 giây', label='30–35 giây (Khuyến nghị Shorts 2D)'),
+    dict(value='30–35 giây', label='30–35 giây'),
     dict(value='30–45 giây', label='30–45 giây'),
     dict(value='30–60 giây', label='30–60 giây'),
 )
@@ -38,22 +40,25 @@ def draft_values(values):
     return result
 
 
-def default_values():
+def default_values(video_mode="short"):
     from pathlib import Path
     path = PROJECT_ROOT / 'settings' / 'idea_defaults.json'
-    values = dict(topic='', duration='30–60 giây', format='landscape')
+    values = dict(topic='', duration=RECOMMENDED_SHORTS_DURATION, format='landscape')
     if path.exists():
         values.update(draft_values(store.read_json(path)))
+    if video_mode == "long":
+        values.update(duration="480–720 giây", format="landscape", goal="", expression="", style="")
     return values
 
 
-def inputs(values):
+def inputs(values, video_mode="short"):
     idea = draft_values(values)
     if not idea.get('topic'):
         raise WorkflowError('INVALID_INPUT', 'Hãy nhập chủ đề video.')
-    match = re.fullmatch(r'(\d+)\s*[-–—]\s*(\d+)\s*(?:giây|s)?', idea.get('duration', '30–60 giây'), flags=re.I)
+    duration_default = '480–720 giây' if video_mode == 'long' else RECOMMENDED_SHORTS_DURATION
+    match = re.fullmatch(r'(\d+)\s*[-–—]\s*(\d+)\s*(?:giây|s)?', idea.get('duration', duration_default), flags=re.I)
     if not match:
-        raise WorkflowError('INVALID_INPUT', 'Độ dài cần có dạng 25–35 giây hoặc 25–60 giây.')
+        raise WorkflowError('INVALID_INPUT', 'Nhập khoảng thời lượng, ví dụ ' + duration_default + '.')
     requirements = '\n'.join(text for text in (
         GOAL_MARKER + '\n' + idea['goal'] if idea.get('goal') else '',
         'Cách thể hiện: ' + idea['expression'] if idea.get('expression') else '',
@@ -61,10 +66,12 @@ def inputs(values):
     ) if text)
     brief = normalize_brief(dict(min_seconds=int(match[1]), max_seconds=int(match[2]),
                                  **({'audience': idea['audience']} if idea.get('audience') else {}),
-                                 **({'requirements': requirements} if requirements else {})))
+                                 **({'requirements': requirements} if requirements else {})), video_mode=video_mode)
     if idea.get('format', 'landscape') not in ('landscape', 'portrait'):
         raise WorkflowError('INVALID_INPUT', 'Hãy chọn video ngang hoặc dọc.')
     idea.setdefault('format', 'landscape')
+    if video_mode == 'long' and idea['format'] != 'landscape':
+        raise WorkflowError('INVALID_INPUT', 'Video dài dùng khung ngang 16:9.')
     return idea, brief
 
 
@@ -78,9 +85,10 @@ def save_draft(project_dir, values):
 
 
 def apply_idea(project_dir, values, *, force_new=False):
-    idea, brief = inputs(values)
     with store.locked_project(project_dir) as root:
         project, reviews = wf._load(root)
+        policy = mode_of(project)
+        idea, brief = inputs(values, policy.name)
         if project.get('idea') == idea and not force_new:
             if project.get('idea_draft') != idea:
                 project['idea_draft'] = idea
@@ -106,6 +114,9 @@ def apply_idea(project_dir, values, *, force_new=False):
         config = store.read_json(config_path) if config_path.exists() else copy.deepcopy(DEFAULT_CONFIG)
         width, height = sorted(config['render']['resolution'], reverse=True)
         config['render']['resolution'] = [height, width] if idea['format'] == 'portrait' else [width, height]
+        if policy.name == 'long':
+            config['render'].update(resolution=[1920, 1080], fps=30, frame_height=9)
+            project.pop('media_directives', None)
         store.atomic_write(config_path, config)
         published = root / 'final.mp4'
         if published.exists():
@@ -140,6 +151,7 @@ def _write_text(path, text):
 def edit_script(project_dir, version=None, scenes=None, *, scene_id=None, narration=None, visual_intent=None, expected_sha256=None):
     from src.idea.content import markdown, check_schema, SCRIPT_SCHEMA, VISUAL_SCRIPT_SCHEMA
     from src.idea.visuals import validate_visuals, require_visual_readiness
+    from src.idea.long_form import EDITORIAL_SCHEMA
 
     if scenes is None:
         scenes = []
@@ -202,7 +214,8 @@ def edit_script(project_dir, version=None, scenes=None, *, scene_id=None, narrat
             check_schema(script_data, VISUAL_SCRIPT_SCHEMA)
             validate_visuals(script_data)
         else:
-            check_schema(script_data, SCRIPT_SCHEMA)
+            schema = EDITORIAL_SCHEMA if artifact.get('origin') == 'editorial_import' else SCRIPT_SCHEMA
+            check_schema(script_data, schema)
         require_visual_readiness(script_data)
 
         brief = project.get('brief') or payload.get('brief', {})

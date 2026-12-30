@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from src.shared import _workflow_store as store
 import argparse
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -157,7 +158,7 @@ def _run_worker(request_path, project, log, timeout):
         _stop_process_group(process)
 
 
-def _render_to_temp(work, project, source, scene_name, stem, settings, timeout, log, target_duration=None, collect_layout=False):
+def _render_to_temp(work, project, source, scene_name, stem, settings, timeout, log, target_duration=None, collect_layout=False, media_asset=None, editorial_scene=None):
     rendered = work / "videos" / f"{stem}.mp4"
     report_path = work / "worker_result.json"
     settings = dict(settings, media_dir=str(work / "media"),
@@ -166,6 +167,10 @@ def _render_to_temp(work, project, source, scene_name, stem, settings, timeout, 
     from src.scene_design.remotion_runtime import browser_executable
     request = dict(browser_executable=browser_executable(),scene_file=str(source), scene_name=scene_name, settings=settings,
                    expected_video=str(rendered), report_path=str(report_path))
+    if media_asset is not None:
+        request["media_asset"] = media_asset
+    if editorial_scene is not None:
+        request["editorial_scene"] = editorial_scene
     if collect_layout:
         request["collect_layout"] = True
     if target_duration is not None:
@@ -196,7 +201,7 @@ def _worker_failure(message):
     return RenderFailure(code, detail) if separator else RenderFailure("RENDER_FAILED", message)
 
 
-def render_scene(project_dir, scene_id, version, scene_file, scene_name, render_config) -> dict:
+def render_scene(project_dir, scene_id, version, scene_file, scene_name, render_config, *, media_asset=None, editorial_scene=None) -> dict:
     """Render a scene, preserving prior versions and returning the 2.1 contract.
 
     Relative scene_file paths are resolved against project_dir. Returned paths
@@ -252,11 +257,18 @@ def render_scene(project_dir, scene_id, version, scene_file, scene_name, render_
         if source.suffix != ".tsx" or not source.is_file():
             raise RenderFailure("SOURCE_NOT_FOUND", f"TSX scene file not found: {source}")
         from src.scene_design.remotion_runtime import validate_source
-        validate_source(source.read_text())
+        if media_asset is None and editorial_scene is None:
+            validate_source(source.read_text())
+        if media_asset is not None:
+            from src.scene_design.media_selection import verified
+            verified(project, media_asset)
+            media_asset = dict(media_asset, path=str(store.project_path(project, media_asset["path"])))
         with TemporaryDirectory(prefix=".render-", dir=project) as work_dir:
             rendered, video_info = _render_to_temp(
                 Path(work_dir), project, source, scene_name, stem, settings,
                 effective["timeout_seconds"], log, effective.get("target_duration"),
+                **(dict(editorial_scene=editorial_scene) if editorial_scene is not None else {}),
+                **(dict(media_asset=media_asset) if media_asset is not None else {}),
                 **(dict(collect_layout=True) if effective.get("collect_layout") else {}),
             )
             # Both files are on the project filesystem: publish atomically and

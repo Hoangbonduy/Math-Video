@@ -1,4 +1,4 @@
-"""Approved Remotion scenes + Microsoft Edge NamMinh narration -> downloadable MP4."""
+"""Export approved Remotion scenes with mode-specific narration."""
 import asyncio
 import hashlib
 import json
@@ -14,9 +14,13 @@ import uuid
 from src.shared import _workflow_store as store, workflow as wf
 from src.shared._workflow_store import WorkflowError
 from src.shared.job_session import _job_lock
+from src.shared.video_mode import LONG, SHORT, mode_of
 from src.shared.task_control import checkpoint, watch_process
 
 VOICE = 'vi-VN-NamMinhNeural'
+SHORT_VOICE = 'vieneu-v3-turbo-default-v1'
+SHORT_VOICE_LABEL = 'VieNeu-TTS · Hải Đăng'
+EDGE_VOICE_LABEL = 'Microsoft Edge TTS · NamMinh'
 RATES = ('-10%', '+0%', '+10%', '+15%', '+20%', '+25%')
 DEFAULT_RATE = '+15%'
 VERSION = 6
@@ -51,12 +55,14 @@ def _tool(name):
     return result
 
 
-def _run(command, timeout=900, include_stderr=False):
+def _run(command, timeout=900, include_stderr=False, *, input_text=None):
     checkpoint()
-    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        stdin=subprocess.PIPE if input_text is not None else None, text=True, encoding='utf-8',
+        errors='replace', start_new_session=True)
     with watch_process(process):
         try:
-            out, err = process.communicate(timeout=timeout)
+            out, err = process.communicate(input=input_text, timeout=timeout)
         except subprocess.TimeoutExpired:
             import signal
             os.killpg(process.pid, signal.SIGKILL)
@@ -105,15 +111,19 @@ def _snapshot(root):
         if missing:
             raise WorkflowError('EXPORT_NOT_READY', 'Cần duyệt đủ thiết kế trước khi xuất: ' + ', '.join(missing))
         wf._verify(locked, script)
-        if script.get('origin') == 'ai':
+        if wf.requires_read_check(script):
             wf._verify_script_approval(script, wf._request(reviews, script))
         payload = store.read_json(store.project_path(locked, script['bundle']['script.json']['path']))
         narration = {s['scene_id']: s['narration'] for s in payload['script']['scenes']}
         config = store.read_json(locked / 'scene_config.json')
+        if wf.requires_read_check(script):
+            config['_validate_video_duration'] = True
         for design in designs:
             wf._verify(locked, design)
         selection = dict(script_sha256=script['sha256'], scenes=[dict(scene_id=a['scene_id'],
             sha256=a['sha256'], video_sha256=a['remotion_render']['sha256']) for a in designs])
+        if mode_of(project) == LONG:
+            selection['video_mode'] = 'long'
         return selection, designs, narration, config
 
 
@@ -124,7 +134,10 @@ def status(root):
         project, reviews = store.load(locked)
         script, designs, missing = _selection(project, reviews)
     from src.scene_design.scene_theme import FINAL_RESOLUTION
-    result = dict(target_resolution=list(FINAL_RESOLUTION), voice=VOICE, voice_label='Microsoft Edge TTS · NamMinh (nam, tiếng Việt)',
+    long_form = mode_of(project) == LONG
+    voice = VOICE if long_form else SHORT_VOICE
+    result = dict(target_resolution=[1920, 1080] if long_form else list(FINAL_RESOLUTION), voice=voice,
+                  voice_label=EDGE_VOICE_LABEL if long_form else SHORT_VOICE_LABEL,
                   ready=bool(script) and not missing and bool(designs), missing=missing, scene_count=len(project['scene_ids']),
                   rates=list(RATES), default_rate=DEFAULT_RATE)
     path = root / 'exports' / 'state.json'
@@ -133,10 +146,15 @@ def status(root):
     # A previous MP4 remains downloadable, but is labelled stale after design edits.
     current = dict(script_sha256=script['sha256'] if script else None, scenes=[dict(scene_id=a['scene_id'],
         sha256=a['sha256'], video_sha256=a['remotion_render']['sha256']) for a in designs])
-    result['stale'] = bool(saved.get('selection') and (saved['selection'] != current or saved.get('pipeline_version') != VERSION))
+    if mode_of(project) == LONG:
+        current['video_mode'] = 'long'
+    result['stale'] = bool(saved.get('selection') and (saved['selection'] != current
+        or saved.get('pipeline_version') != VERSION or saved.get('voice') != voice))
     sample = root / 'exports' / 'sample.json'
     if sample.exists():
-        result['sample'] = store.read_json(sample)
+        sample_info = store.read_json(sample)
+        if sample_info.get('voice') == voice:
+            result['sample'] = sample_info
     from src.preview.music import MIX_VERSION
     if saved.get('music') and saved['music'].get('mix_version') != MIX_VERSION:
         result['stale'] = True
@@ -145,6 +163,7 @@ def status(root):
         result['no_music']['stale'] = bool(
             result['no_music'].get('selection') != current
             or result['no_music'].get('pipeline_version') != VERSION
+            or result['no_music'].get('voice') != voice
         )
     result['music_tracks'] = tracks()
     return result
@@ -158,11 +177,11 @@ def media_files(root):
         if not path.exists():
             continue
         data = store.read_json(path)
-        for key in ('path', 'manifest_path', 'audio_path'):
+        for key in ('path', 'manifest_path', 'audio_path', 'credits_path', 'sources_path'):
             if data.get(key):
                 result.add(store.project_path(root, data[key]).resolve())
         if isinstance(data.get('no_music'), dict):
-            for key in ('path', 'manifest_path'):
+            for key in ('path', 'manifest_path', 'credits_path', 'sources_path'):
                 if data['no_music'].get(key):
                     result.add(store.project_path(root, data['no_music'][key]).resolve())
     return result
@@ -263,6 +282,49 @@ def _raw_audio(root, text, rate, require_words=False):
 
 
 
+def _vieneu_audio(root, text, rate):
+    import fcntl
+
+    key = _hash(dict(voice=SHORT_VOICE, rate=rate, text=text))
+    path = root / 'exports' / 'audio' / (key + '.wav')
+    meta = path.with_suffix('.json')
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.with_suffix('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        checkpoint()
+        if path.exists() and meta.exists():
+            cached = store.read_json(meta)
+            if store.digest(path) != cached['sha256']:
+                raise WorkflowError('ARTIFACT_CHANGED', 'File giọng đọc đã thay đổi.')
+            return path, cached['duration']
+        sdk = Path(os.environ.get('VIENEU_TTS_DIR', Path.home() / 'experiments' / 'VieNeu-TTS'))
+        python = sdk / '.venv' / 'bin' / 'python'
+        if not python.is_file():
+            raise WorkflowError('DEPENDENCY_ERROR', f'Không tìm thấy Python của VieNeu-TTS tại {python}.')
+        temporary = path.with_name(key + '.' + uuid.uuid4().hex + '.wav')
+        words_path = temporary.with_suffix('.json')
+        native = temporary.with_suffix('.native.wav')
+        try:
+            try:
+                _run([str(python), str(Path(__file__).with_name('vieneu_worker.py').resolve()),
+                      str(temporary), str(native), _tool('ffmpeg'), str(1 + int(rate[:-1]) / 100)],
+                     input_text=json.dumps(text))
+            except WorkflowError as exc:
+                if exc.code not in ('EXPORT_FAILED', 'EXPORT_TIMEOUT'):
+                    raise
+                raise WorkflowError('VIENEU_TTS_FAILED', f'Không tạo được lời đọc VieNeu-TTS. {exc}') from exc
+            duration = _duration(temporary)
+            words = store.read_json(words_path)
+            os.replace(temporary, path)
+            store.atomic_write(meta, dict(voice=SHORT_VOICE, rate=rate, text=text, duration=duration,
+                words=words, sha256=store.digest(path)))
+        finally:
+            temporary.unlink(missing_ok=True)
+            native.unlink(missing_ok=True)
+            words_path.unlink(missing_ok=True)
+    return path, duration
+
+
 def _silence_intervals(log, duration):
     silences = []
     start = None
@@ -303,7 +365,7 @@ def _speech_ranges(log, duration):
 
 
 def _map_words(words, ranges):
-    # Map Edge offsets through exactly the same cuts used to produce the WAV.
+    # Map word offsets through the same cuts used to produce the WAV.
     def mapped(value):
         return sum(max(0., min(end, value) - start) for start, end in ranges)
     result = []
@@ -315,10 +377,13 @@ def _map_words(words, ranges):
     return result
 
 
-def _audio(root, text, rate, require_words=False):
-    """Reuse original Edge MP3s; version processed PCM separately from raw audio."""
+def _audio(root, text, rate, require_words=False, *, voice=VOICE):
+    """Cache processed PCM separately from the provider audio."""
     root = Path(root); _rate(rate)
-    raw, raw_duration = _raw_audio(root, text, rate, require_words=require_words)
+    if voice == SHORT_VOICE:
+        raw, raw_duration = _vieneu_audio(root, text, rate)
+    else:
+        raw, raw_duration = _raw_audio(root, text, rate, require_words=require_words)
     key = _hash(dict(raw_sha256=store.digest(raw), version=AUDIO_VERSION, filter=SILENCE_FILTER,
                      pause_threshold=PAUSE_THRESHOLD, pause_keep=PAUSE_KEEP, trailing_tail=TRAILING_TAIL))
     path = root / 'exports' / 'audio' / (key + '.wav')
@@ -347,7 +412,7 @@ def _audio(root, text, rate, require_words=False):
               '-c:a', 'pcm_s16le', str(temporary)])
         duration = _duration(temporary)
         os.replace(temporary, path)
-        store.atomic_write(meta, dict(version=AUDIO_VERSION, voice=VOICE, rate=rate,
+        store.atomic_write(meta, dict(version=AUDIO_VERSION, voice=voice, rate=rate,
             duration=duration, raw_duration=raw_duration, raw_path=str(raw.relative_to(root)),
             sha256=store.digest(path), words=_map_words(store.read_json(raw.with_suffix('.json')).get('words', []), ranges)))
     finally:
@@ -362,9 +427,12 @@ def _scene_duration(audio_duration, gap=SCENE_GAP, fps=30):
 
 def prepare_scene_audio(root, scene, fps=30, *, is_last=False):
     """Called before planning a new scene; fail rather than guess TTS duration."""
-    audio, duration = _audio(Path(root), scene['narration'], DEFAULT_RATE)
+    root = Path(root)
+    project, _ = store.load(root)
+    voice = VOICE if mode_of(project) == LONG else SHORT_VOICE
+    audio, duration = _audio(root, scene['narration'], DEFAULT_RATE, voice=voice)
     return dict(audio_path=str(audio.relative_to(root)), sha256=store.digest(audio),
-        voice=VOICE, rate=DEFAULT_RATE, audio_version=AUDIO_VERSION,
+        voice=voice, rate=DEFAULT_RATE, audio_version=AUDIO_VERSION,
         audio_duration=duration, scene_gap=0 if is_last else SCENE_GAP,
         target_seconds=_scene_duration(duration, gap=0 if is_last else SCENE_GAP, fps=fps))
 
@@ -372,8 +440,12 @@ def prepare_scene_audio(root, scene, fps=30, *, is_last=False):
 def sample(root, rate=DEFAULT_RATE):
     root = Path(root); _rate(rate)
     with _job_lock(root):
-        audio, duration = _audio(root, 'Xin chào, đây là giọng Nam Minh. Cùng khám phá những ý tưởng thú vị nhé.', rate)
-        result = dict(audio_path=str(audio.relative_to(root)), duration=duration, voice=VOICE, rate=rate)
+        project, _ = store.load(root)
+        voice = VOICE if mode_of(project) == LONG else SHORT_VOICE
+        speaker = 'Nam Minh' if voice == VOICE else 'Hải Đăng'
+        audio, duration = _audio(root, f'Xin chào, đây là giọng {speaker}. Cùng khám phá những ý tưởng thú vị nhé.',
+                                 rate, voice=voice)
+        result = dict(audio_path=str(audio.relative_to(root)), duration=duration, voice=voice, rate=rate)
         store.atomic_write(root / 'exports' / 'sample.json', result)
         return result
 
@@ -499,47 +571,119 @@ def build_loop_preview(video_path, output_path, loops=2):
     return output_path
 
 
+def _verify_long_export(video):
+    raw = _run([_tool('ffprobe'), '-v', 'error', '-show_entries',
+                'format=duration:stream=codec_type,width,height,avg_frame_rate',
+                '-of', 'json', str(video)], 30)
+    info = json.loads(raw)
+    streams = info['streams']
+    picture = next((s for s in streams if s['codec_type'] == 'video'), {})
+    if ((picture.get('width'), picture.get('height'), picture.get('avg_frame_rate')) != (1920, 1080, '30/1')
+            or not any(s['codec_type'] == 'audio' for s in streams)):
+        raise WorkflowError('EXPORT_FAILED', 'MP4 cần có âm thanh và video 1920×1080 ở 30 fps.')
+    LONG.require_duration(float(info['format']['duration']), 'MP4 đã mã hóa')
+
+
+def _long_credits(root, directory, designs, scenes):
+    from src.scene_design.media_selection import verified
+    citations = []
+    offset = 0
+    for artifact, scene in zip(designs, scenes):
+        if asset := artifact.get('media_asset'):
+            verified(root, asset)
+            components = store.read_json(root / asset['evidence_path']).get('components', [])
+            if asset.get('kind') == 'video' and components:
+                for component in components:
+                    component_offset = component.get('timeline_offset', 0)
+                    begin = max(asset['start'], component_offset)
+                    end = min(asset['start'] + asset['excerpt'], component_offset + component['excerpt'])
+                    if end > begin:
+                        entry = dict(asset, **component)
+                        entry.update(start=component['start'] + begin - component_offset, excerpt=end - begin,
+                                     scene_id=scene['scene_id'], timeline_seconds=round(offset + begin - asset['start'], 3))
+                        citations.append(entry)
+            else:
+                citations.append(dict(asset, scene_id=scene['scene_id'], timeline_seconds=round(offset, 3)))
+        offset += scene['duration']
+    script_sources = []
+    with store.locked_project(root):
+        project, reviews = store.load(root)
+        script = wf._latest(project, 'script', None)
+        research = (script or {}).get('bundle', {}).get('research.json')
+        if research:
+            path = store.project_path(root, research['path'])
+            if store.digest(path) == research['sha256']:
+                entries = store.read_json(path).get('sources', [])
+                for entry in entries:
+                    url = entry.get('final_url') or entry.get('url') or entry.get('requested_url')
+                    if isinstance(url, str) and url.startswith('https://'):
+                        script_sources.append(dict(title=entry.get('title') or url, url=url))
+    sources = directory / 'media-sources.json'
+    store.atomic_write(sources, dict(media=citations, research=script_sources))
+    credits = directory / 'credits.md'
+    lines = ['# Ghi công tư liệu', '']
+    for row in citations:
+        t = int(row['timeline_seconds'])
+        excerpt = (f" Đoạn cắt {row['start']:g}–{row['start'] + row['excerpt']:g}s, đã tắt tiếng."
+                   if row['kind'] in ('youtube', 'video') else '')
+        lines.append(f"- {t // 60:02}:{t % 60:02} {row['title']} — {row['author']} "
+                     f"({row['license']}). {row['source_page']}.{excerpt}")
+    if script_sources:
+        lines += ['', '## Nguồn nghiên cứu', '']
+        lines += [f"- {row['title']} — {row['url']}" for row in script_sources]
+    credits.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return dict(credits_path=str(credits.relative_to(root)), sources_path=str(sources.relative_to(root)))
+
+
 def _build_export(root, selection, designs, narration, config, rate, music_track, progress):
     from src.preview import music, captions, sfx
     from src.scene_design.scene_code_pipeline import render_final
     music_selection = music.selection(music_track)
-    key = _hash(dict(version=SEGMENT_VERSION, selection=selection, voice=VOICE, rate=rate, render=config['render']))
+    policy = mode_of(selection)
+    long_form = policy == LONG
+    voice = VOICE if long_form else SHORT_VOICE
+    validate_duration = long_form or config.get('_validate_video_duration', False)
+    key = _hash(dict(version=SEGMENT_VERSION, selection=selection, voice=voice, rate=rate, render=config['render']))
     directory = root / 'exports' / key
     directory.mkdir(parents=True, exist_ok=True)
+    caption_version = [captions.LANDSCAPE_VERSION, 'wide-1'] if long_form else captions.VERSION
     output_directory = directory / ('final_' + _hash(dict(
-        version=VERSION, music=music_selection, captions=captions.VERSION, sfx=sfx.SFX_VERSION)))
+        version=VERSION, music=music_selection, captions=caption_version, sfx=sfx.SFX_VERSION)))
     output_directory.mkdir(parents=True, exist_ok=True)
     complete = output_directory / 'manifest.json'
     if complete.exists():
         result = store.read_json(complete)
         if store.digest(root / result['path']) != result['sha256']:
             raise WorkflowError('ARTIFACT_CHANGED', 'Video xuất đã thay đổi.')
+        if long_form:
+            _verify_long_export(root / result['path'])
+        elif validate_duration:
+            SHORT.require_duration(_duration(root / result['path']), 'MP4 đã mã hóa')
         return result
+    audio_inputs = {}
+    if validate_duration:
+        for artifact in designs:
+            checkpoint()
+            sid = artifact['scene_id']
+            progress(f'Đo lời đọc · {sid}')
+            audio_inputs[sid] = _audio(root, narration[sid], rate, require_words=True, voice=voice)
+        policy.require_duration(sum(_scene_duration(audio_inputs[a['scene_id']][1],
+            SCENE_GAP if i < len(designs) - 1 else 0) for i, a in enumerate(designs)), 'Timeline theo giọng thật')
     scenes = []
     for index, artifact in enumerate(designs, 1):
         checkpoint()
         sid = artifact['scene_id']
-        progress(f'Cảnh {index}/{len(designs)} · Tạo giọng NamMinh')
-        audio, audio_duration = _audio(root, narration[sid], rate, require_words=True)
-        segment = directory / (sid + '.mkv')
-        segment_meta = directory / (sid + '.json')
-        # An export made before word timing can supply identical
-        # PCM/video segments. Reuse only after verifying both hashes.
-        if not segment.exists():
-            legacy_key = _hash(dict(version=3, selection=selection, voice=VOICE,
-                                    rate=rate, render=config['render']))
-            legacy_meta = root / 'exports' / legacy_key / (sid + '.json')
-            if legacy_meta.exists():
-                previous = store.read_json(legacy_meta)
-                previous_segment = root / previous['path']
-                previous_audio = root / previous['audio_path']
-                if (previous_segment.is_file() and previous_audio.is_file()
-                        and store.digest(previous_segment) == previous['sha256']
-                        and store.digest(previous_audio) == store.digest(audio)
-                        and abs(previous['audio_duration'] - audio_duration) < .001):
-                    shutil.copyfile(previous_segment, segment)
-                    store.atomic_write(segment_meta, dict(previous,
-                        path=str(segment.relative_to(root)), audio_path=str(audio.relative_to(root))))
+        progress(f'Cảnh {index}/{len(designs)} · Tạo lời đọc')
+        audio, audio_duration = audio_inputs.get(sid) or _audio(root, narration[sid], rate, require_words=True, voice=voice)
+        segment_dir = directory
+        if long_form:
+            segment_key = _hash(dict(version=SEGMENT_VERSION, sid=sid, design=artifact['sha256'],
+                preview=artifact['remotion_render']['sha256'], render=config['render'],
+                audio=store.digest(audio), last=index == len(designs)))
+            segment_dir = root / 'exports' / 'segments' / segment_key
+            segment_dir.mkdir(parents=True, exist_ok=True)
+        segment = segment_dir / (sid + '.mkv')
+        segment_meta = segment_dir / (sid + '.json')
         if segment.exists() and segment_meta.exists():
             info = store.read_json(segment_meta)
             if store.digest(segment) != info['sha256']:
@@ -552,7 +696,7 @@ def _build_export(root, selection, designs, narration, config, rate, music_track
             video = Path(rendered['video_path'])
             duration = _scene_duration(audio_duration, SCENE_GAP if index < len(designs) else 0)
             progress(f'Cảnh {index}/{len(designs)} · Ghép lời đọc')
-            temporary = directory / (sid + '.partial.mkv')
+            temporary = segment_dir / (sid + '.partial.mkv')
             _mux(video, audio, temporary, duration)
             os.replace(temporary, segment)
             info = dict(scene_id=sid, path=str(segment.relative_to(root)), audio_path=str(audio.relative_to(root)),
@@ -565,11 +709,11 @@ def _build_export(root, selection, designs, narration, config, rate, music_track
     progress('Ghép các cảnh thành video MP4')
     # All paths are local generated IDs, so the concat file contains no user text.
     concat = directory / 'concat.txt'
-    concat.write_text(''.join("file '" + Path(s['path']).name + "'\n" for s in scenes))
+    concat.write_text(''.join("file '" + os.path.relpath(root / s['path'], directory) + "'\n" for s in scenes))
     temporary = output_directory / 'video.partial.mp4'
     caption_path = output_directory / 'captions.ass'
     resolution = _resolution(root / scenes[0]['path'])
-    caption_cues = captions.write(caption_path, scenes, narration, resolution)
+    caption_cues = captions.write(caption_path, scenes, narration, resolution, **({'landscape': True} if long_form else {}))
     total_duration = sum(s['duration'] for s in scenes)
     sfx_path = output_directory / 'opening_accent.wav'
     sfx.render_opening_accent(sfx_path, _tool('ffmpeg'))
@@ -581,22 +725,29 @@ def _build_export(root, selection, designs, narration, config, rate, music_track
     else:
         mapping = sfx.mix_arguments(sfx_path, total_duration)
     try:
-        _run([_tool('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '1',
+        _run([_tool('ffmpeg'), '-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0' if long_form else '1',
               '-i', str(concat), *mapping, *captions.video_arguments(caption_path),
               '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', str(temporary)])
+        if long_form:
+            _verify_long_export(temporary)
+        elif validate_duration:
+            SHORT.require_duration(_duration(temporary), 'MP4 đã mã hóa')
         destination = output_directory / 'video.mp4'
         os.replace(temporary, destination)
     finally:
         temporary.unlink(missing_ok=True)
     result = dict(path=str(destination.relative_to(root)), manifest_path=str(complete.relative_to(root)),
-        sha256=store.digest(destination), duration=_duration(destination), voice=VOICE, rate=rate,
+        sha256=store.digest(destination), duration=_duration(destination), voice=voice, rate=rate,
         pipeline_version=VERSION, audio_version=AUDIO_VERSION,
         resolution=_resolution(destination), scenes=scenes, selection=selection, music=music_selection,
         captions=dict(burned_in=True, path=str(caption_path.relative_to(root)),
-            timing='edge_word_boundaries', cues=caption_cues, version=captions.VERSION),
-        caption_layout=captions.layout_metrics(resolution),
+            timing='edge_word_boundaries' if long_form else 'whisper_alignment', cues=caption_cues,
+            version=captions.LANDSCAPE_VERSION if long_form else captions.VERSION),
+        caption_layout=captions.layout_metrics(resolution, landscape=long_form),
         opening_sfx=dict(enabled=True, version=sfx.SFX_VERSION),
-        loop_check=verify_loop_seam(destination))
+        **({} if long_form else {'loop_check': verify_loop_seam(destination)}))
+    if long_form:
+        result.update(_long_credits(root, output_directory, designs, scenes))
     store.atomic_write(complete, result)
     return result
 
@@ -623,6 +774,7 @@ def generate(root, rate=DEFAULT_RATE, music_track=None):
                     and isinstance(saved.get('no_music'), dict)
                     and saved['no_music'].get('selection') == selection
                     and saved['no_music'].get('rate') == rate
+                    and saved['no_music'].get('voice') == result['voice']
                     and saved['no_music'].get('pipeline_version') == VERSION):
                 state['no_music'] = saved['no_music']
             store.atomic_write(state_path, state)

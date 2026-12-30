@@ -14,8 +14,8 @@ def guideline_digest(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
-def load_guidelines():
-    path = GUIDELINE_PATH
+def load_guidelines(video_mode="short"):
+    path = GUIDELINE_PATH.with_name("long_form.md") if video_mode == "long" else GUIDELINE_PATH
     try:
         text = path.read_text(encoding='utf-8-sig').strip()
     except FileNotFoundError:

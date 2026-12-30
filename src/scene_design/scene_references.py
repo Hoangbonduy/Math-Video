@@ -1,7 +1,7 @@
 """Version-labelled Remotion recipes and locally installed API exports."""
 from pathlib import Path
 import re
-from src.scene_design import remotion_runtime, scene_theme
+from src.scene_design import remotion_runtime, scene_theme, media_scene
 from src.shared._workflow_store import WorkflowError
 
 RECIPES = {
@@ -10,11 +10,11 @@ RECIPES = {
     'comparison': 'Stack two compact matching-scale panels inside the portrait safe area.',
     'formula_steps': 'Render Formula with KaTeX and explicit timed steps; fade/translate using frame interpolation.',
     'explanatory_motion': 'Show a concrete anchor at frame zero; meaningful motion before 0.8s; useCurrentFrame drives every state.',
-    'hook_frame_zero': 'Use StageBackground, static HookTitle (frames 0..89, hidden at 90), and HeroSpring (opacity 1 at frame 0, scale 0.85->1.0 in 12 frames) so the situation is mute-readable at frame 0.',
-    'simulation_comparison': 'Simulate cause, process and outcome in one shared reference frame with matching-scale panels, meaningful visual changes every 75-90 frames, and optional CitationBadge (60-90 frames).',
+    'hook_frame_zero': 'Use StageBackground, a legible 1-2 line title (hide by frame 90), contrast then action then consequence in the first three seconds, and HeroSpring (opacity 1 at frame 0, scale 0.85->1.0 in 12 frames) so the situation is mute-readable at frame 0.',
+    'simulation_comparison': 'Simulate cause, process and outcome in one shared reference frame with matching-scale panels, meaningful visual changes every 45-75 frames after the hook, and optional CitationBadge (60-90 frames).',
     'loop_return': 'In closing scenes, place side-by-side results inside Shorts safe margins and transition the layout back toward opening_scene_in_video for a seamless loop.',
 }
-REFERENCE_VERSION = 5
+REFERENCE_VERSION = 6
 COMPONENTS = ['Text', 'Formula', 'Panel', 'StageBackground', 'HookTitle', 'HeroSpring', 'CitationBadge']
 APIS = {'AbsoluteFill', 'Sequence', 'Series', 'useCurrentFrame', 'useVideoConfig', 'interpolate', 'interpolateColors', 'spring', 'Easing', 'Img', 'staticFile', 'Composition', 'registerRoot', 'random'}
 
@@ -50,7 +50,7 @@ def capabilities():
     runtime = remotion_runtime.info()
     return dict(
         runtime=runtime,
-        frame_contract=scene_theme.profile(),
+        frame_contract=media_scene.canvas_profile(),
         recipes=RECIPES,
         components=COMPONENTS,
         component_apis=_inspect(COMPONENTS),
