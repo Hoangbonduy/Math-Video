@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from src.shared.ai_config import normalize_brief
 from src.idea.content import validate_script, markdown, align_evidence_spacing, writing_messages, SOURCE_PROMPT_BYTES
+from src.idea.narration import grounded_narration_schema, validate_grounded_narration
 from src.shared._workflow_store import WorkflowError
 from src.idea.research import PageText, _public_target, fetch_html, collect_sources, citations
 from tests.ai_support import FakeCodex, valid_script, fake_fetch
@@ -34,6 +35,40 @@ class ContentTests(unittest.TestCase):
         self.assertIn(sent[0]['text'],sources[0]['text'])
         self.assertEqual(sent[1]['text'],sources[1]['text'])
         self.assertEqual(sources,before)
+
+    def test_moon_illusion_title_is_not_a_verbatim_evidence_choice(self):
+        heading = 'The Moon Illusion: Why Does the Moon Look So Big Sometimes?'
+        title = heading + ' - NASA Science'
+        article_sentence = 'The observer often blurts out "Wow!" when looking at the horizon.'
+        body = ('Suggested Searches Artemis ISS Roman Webb. ' * 140
+                + heading + ' ' + article_sentence + '\nIllustration caption. ' * 12)
+        source = dict(source_id='source_01', title=title, text=body)
+        brief = normalize_brief()
+        messages = writing_messages('Ảo giác Mặt Trăng', brief, [source], guidelines_text='Quy tắc')
+        excerpt = json.loads(messages[1]['content'])['sources'][0]['text']
+        self.assertTrue(excerpt.startswith(article_sentence))
+        self.assertNotIn('Suggested Searches', excerpt)
+        self.assertIn(excerpt, body)
+        schema, quotes = grounded_narration_schema(messages)
+        variants = schema['properties']['claims']['items']['properties']['evidence']['items']['anyOf']
+        options = variants[0]['properties']
+        self.assertEqual(options['source_id']['enum'], ['source_01'])
+        self.assertEqual(options['quote_id']['enum'], list(quotes['source_01']))
+        self.assertTrue(all(value.isascii() and value.isalnum() for value in options['quote_id']['enum']))
+        self.assertNotIn(title, quotes['source_01'].values())
+        self.assertNotIn(heading, quotes['source_01'].values())
+        self.assertTrue(all(quote in body for quote in quotes['source_01'].values()))
+        quote_id = next(key for key, quote in quotes['source_01'].items() if quote == article_sentence)
+        script = valid_script()
+        draft = dict(title=script['title'], main_idea=script['main_idea'], claims=script['claims'],
+                     narration=' '.join(scene['narration'] for scene in script['scenes']))
+        draft['claims'][0]['evidence'] = [dict(source_id='source_01', quote_id=quote_id)]
+        wrong = copy.deepcopy(draft)
+        wrong['claims'][0]['evidence'][0]['quote_id'] = 'q999'
+        with self.assertRaisesRegex(WorkflowError, 'Mã trích dẫn'):
+            validate_grounded_narration(wrong, quotes, [source], brief)
+        result = validate_grounded_narration(draft, quotes, [source], brief)
+        self.assertEqual(result['claims'][0]['evidence'], [dict(source_id='source_01', quote=article_sentence)])
 
     def test_evidence_spacing_is_restored_to_exact_source_text(self):
         script=valid_script(); sources=self.sources()

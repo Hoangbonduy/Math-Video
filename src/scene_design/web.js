@@ -115,8 +115,12 @@ function renderScenes() {
   $('scenes').replaceChildren(); $('scene-strip').replaceChildren();
   $('scene-strip').hidden = currentPage !== 'preview';
   if (currentPage === 'design' && state.stage === 'scene_design') {
-    const all = button($('scenes'), 'Tạo / tiếp tục tất cả cảnh', () => action('continue', {}));
+    const editorial = state.video_mode === 'long' && latest(null, 'script')?.origin === 'editorial_import';
+    const all = button($('scenes'), editorial ? 'Dựng / tiếp tục World Model offline' : 'Tạo / tiếp tục tất cả cảnh',
+      () => action(editorial ? 'render-world-model-offline' : 'continue', {}));
     all.disabled = workflowBusy;
+    const local = workflowTasks['world-model-offline'];
+    if (local?.state === 'failed') el('p', local.error, $('scenes'), 'scene-error');
   }
   for (const [index, id] of state.scene_ids.entries()) {
     const artifact = latest(id, currentPage === 'preview' ? 'scene_clip' : 'scene_design');
@@ -155,6 +159,63 @@ function showDescription(artifact, parent) {
     catch (error) { pre.textContent = error.message; }
   });
 }
+function shortsReviewTools(parent, video, opening, narration) {
+  const tools = el('div', undefined, parent, 'actions');
+  tools.style.padding = '10px';
+  if (opening) {
+    button(tools, 'Xem 3 giây đầu · tắt tiếng', async () => {
+      const muted = video.muted;
+      const finish = () => {
+        video.removeEventListener('timeupdate', stop);
+        video.muted = muted;
+      };
+      const stop = () => { if (video.currentTime >= 3) video.pause(); };
+      video.pause();
+      video.currentTime = 0;
+      video.muted = true;
+      video.addEventListener('timeupdate', stop);
+      video.addEventListener('pause', finish, {once:true});
+      try { await video.play(); } catch { finish(); }
+    });
+    el('small', 'Khi tắt tiếng, bạn có nhận ra ngay tình huống, thấy hành động và muốn biết kết quả?', tools);
+  }
+  if (!narration) return;
+  const overlay = el('canvas', undefined, video.parentElement);
+  overlay.width = 1080; overlay.height = 1920;
+  overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none';
+  overlay.hidden = true;
+  const ctx = overlay.getContext('2d');
+  ctx.font = 'bold 58px "DejaVu Sans", sans-serif';
+  ctx.textAlign = 'center';
+  const lines = [];
+  for (const word of narration.trim().split(/\s+/)) {
+    const last = lines.length - 1;
+    if (last < 0 || ctx.measureText(lines[last] + ' ' + word).width > 852) lines.push(word);
+    else lines[last] += ' ' + word;
+  }
+  const draw = () => {
+    if (overlay.hidden) return;
+    ctx.clearRect(0, 0, 1080, 1920);
+    ctx.fillStyle = 'rgba(0,190,170,.22)';
+    ctx.fillRect(60, 1440, 872, 134);
+    const total = Math.ceil(lines.length / 2);
+    const index = Math.min(total - 1, Math.floor((video.currentTime / video.duration || 0) * total));
+    const pair = lines.slice(index * 2, index * 2 + 2);
+    ctx.lineWidth = 8; ctx.fillStyle = 'white';
+    pair.forEach((text, i) => {
+      const y = 1548 - (pair.length - 1 - i) * 60;
+      ctx.strokeText(text, 496, y); ctx.fillText(text, 496, y);
+    });
+  };
+  video.addEventListener('timeupdate', draw);
+  const toggle = button(tools, 'Thử vùng phụ đề', () => {
+    overlay.hidden = !overlay.hidden;
+    toggle.textContent = overlay.hidden ? 'Thử vùng phụ đề' : 'Ẩn phụ đề mẫu';
+    draw();
+  });
+  el('small', 'Phụ đề mẫu ước tính theo lời dẫn. Kiểm tra lại thời điểm và ngắt dòng trên MP4.', tools);
+}
+
 function renderViewer(artifact) {
   const viewer = $('viewer');
   const heading = el('div', undefined, viewer, 'viewer-heading');
@@ -186,6 +247,7 @@ function renderViewer(artifact) {
   } else emptyViewer(canvas, currentPage === 'preview' ? 'Cảnh này chưa có bản dựng' : 'Cảnh này chưa có thiết kế', currentPage === 'preview' ? 'Duyệt thiết kế cảnh, sau đó chọn “Tạo / tiếp tục cảnh bằng Remotion” để dựng clip.' : 'Chọn “Tạo / tiếp tục cảnh bằng Remotion” để lập thiết kế từ kịch bản đã duyệt; preview được dựng tại máy từ JSON thiết kế.');
   const design = designFor(sid, artifact?.stage === 'scene_design' ? artifact.version : latest(sid, 'scene_design')?.version);
   const narration = design.narration || sceneData(sid).narration;
+  if (video && state.video_mode !== 'long') shortsReviewTools(viewer, video, sid === state.scene_ids[0], narration);
   if (narration) el('p', narration, viewer, 'scene-caption');
   const transport = el('div', undefined, viewer, 'transport');
   const play = button(transport, isClip ? '▶  Phát bản dựng' : '◇  Ảnh phác tĩnh', async () => { if (video.paused) { try { await video.play(); } catch { notice('Trình duyệt chưa phát được clip.', true); } } else video.pause(); });
@@ -463,4 +525,47 @@ async function refreshSceneActivity() {
     paintSceneActivity();
     if(sceneActivityView.open && ['design','preview'].includes(currentPage))sceneActivityView.timer=setTimeout(refreshSceneActivity,2000);
   }
+}
+
+function renderSceneMedia(artifact) {
+  if (state.video_mode !== 'long' || currentPage !== 'design' || state.stage === 'script') return;
+  const parent = $('viewer');
+  const panel = el('details', undefined, parent, 'media-controls');
+  el('summary', 'Tư liệu của cảnh', panel);
+  const saved = state.media_directives?.[sid] || context.scene_media?.[sid] || {};
+  if (saved.chapter || context.scene_media?.[sid]?.chapter)
+    el('p', saved.chapter || context.scene_media[sid].chapter, panel, 'muted');
+  const asset = artifact?.media_asset;
+  if (asset) {
+    el('p', 'Đã tự duyệt kỹ thuật · ' + asset.title + ' · ' + asset.author + ' · ' + asset.license, panel);
+    const source = el('a', 'Mở nguồn tư liệu', panel);
+    source.href = asset.source_page; source.target = '_blank'; source.rel = 'noopener noreferrer';
+  }
+  const mode = field(panel, 'Cách dựng', 'select', '', 'media-mode');
+  for (const [value, labelText] of [['auto', 'Tự chọn tư liệu'], ['image', 'Ảnh CC0 / Public Domain'],
+      ['video', 'Video từ website có quyền'], ['youtube', 'Đoạn YouTube có quyền'], ['animation', 'Hoạt hình 2D']]) {
+    el('option', labelText, mode).value = value;
+  }
+  mode.value = saved.mode || 'animation';
+  const query = field(panel, 'Tối đa hai cụm từ tìm ảnh, mỗi cụm một dòng', 'textarea', (saved.queries || []).join('\n'), 'media-query');
+  const url = field(panel, 'URL gốc của tư liệu', 'input', saved.url || '', 'media-url');
+  const file = field(panel, 'Tên tệp gốc trong media-inbox', 'input', saved.file || '', 'media-file');
+  const proof = field(panel, 'Tên tệp JSON chứng minh quyền trong media-inbox', 'input', saved.proof || '', 'media-proof');
+  const start = field(panel, 'Bắt đầu cắt clip ở giây', 'input', saved.start ?? 0, 'media-start');
+  start.type = 'number'; start.min = '0'; start.step = '.1';
+  const match = el('label', undefined, panel, 'radio-choice');
+  const confirmed = el('input', undefined, match); confirmed.type = 'checkbox'; confirmed.checked = Boolean(saved.match_confirmed);
+  match.append('Tư liệu khớp nội dung cảnh');
+  const update = () => {
+    query.parentElement.hidden = ['animation', 'video'].includes(mode.value);
+    [url, file, proof].forEach(input => input.parentElement.hidden = mode.value === 'animation');
+    start.parentElement.hidden = !['auto', 'youtube', 'video'].includes(mode.value);
+    match.hidden = mode.value === 'animation';
+  };
+  mode.onchange = update; update();
+  button(panel, 'Lưu và dựng lại cảnh này', () => action('scene-media', {scene_id:sid, directive:{
+    mode:mode.value, queries:query.value.split('\n').map(q => q.trim()).filter(Boolean),
+    url:url.value.trim(), file:file.value.trim(), proof:proof.value.trim(),
+    start:Number(start.value), match_confirmed:confirmed.checked,
+  }}), 'primary').disabled = workflowBusy;
 }

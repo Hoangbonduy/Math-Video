@@ -4,12 +4,13 @@ import re
 import unicodedata
 from pathlib import Path
 
-VERSION = 3
+VERSION = 4
+LANDSCAPE_VERSION = 3
 BASE_WIDTH, BASE_HEIGHT = 1080, 1920
 BASE_FONT_SIZE = 58
 BASE_MARGIN_L = 60
 BASE_MARGIN_R = 148
-BASE_MARGIN_V = 400
+BASE_MARGIN_V = 356
 MIN_CUE_WORDS = 4
 MAX_CUE_WORDS = 9
 _PUNCTUATION_RE = re.compile(r'[.!?;,:…]["”’)\]]*$')
@@ -19,9 +20,14 @@ def _nfc(text):
     return unicodedata.normalize('NFC', text)
 
 
-def layout_metrics(resolution):
+def layout_metrics(resolution, *, landscape=False):
     """Compute Shorts safe-zone ASS typography and margins for (width, height)."""
     width, height = int(resolution[0]), int(resolution[1])
+    if landscape:
+        horizontal = max(4, round(width * .08))
+        return dict(font_size=max(12, round(height * .05)), margin_l=horizontal,
+                    margin_r=horizontal, margin_v=max(4, round(height * .05)),
+                    max_text_width=max(1, width - horizontal * 2))
     scale = min(width / BASE_WIDTH, height / BASE_HEIGHT)
     font_size = max(12, round(BASE_FONT_SIZE * scale))
     margin_l = max(4, round(width * BASE_MARGIN_L / BASE_WIDTH))
@@ -40,6 +46,11 @@ def layout_metrics(resolution):
 def _fits_two_lines(words, metrics):
     # Guard tiny test fixtures (e.g. 64x64) where font_size is clamped at 12.
     line_budget = max(metrics['max_text_width'], metrics['font_size'] * 10)
+    if metrics.get('shorts'):
+        # Allow a break only between words. Reserve space for bold glyphs and outlines.
+        def fits(part):
+            return len(' '.join(part)) * metrics['font_size'] * .68 <= line_budget - 12
+        return fits(words) or any(fits(words[:i]) and fits(words[i:]) for i in range(1, len(words)))
     estimated_px = len(' '.join(words)) * metrics['font_size'] * 0.58
     return estimated_px <= line_budget * 1.80
 
@@ -80,8 +91,9 @@ def _group_words(items, word_text, metrics):
     return groups
 
 
-def cues(scenes, narration, resolution=None):
-    metrics = layout_metrics(resolution or (BASE_WIDTH, BASE_HEIGHT))
+def cues(scenes, narration, resolution=None, *, landscape=False):
+    metrics = layout_metrics(resolution or (BASE_WIDTH, BASE_HEIGHT), landscape=landscape)
+    metrics['shorts'] = not landscape
     result, offset = [], 0.
     for scene in scenes:
         timed = scene.get('words')
@@ -134,9 +146,9 @@ def _time(seconds):
     return f'{hours}:{minutes:02}:{sec:02}.{centis:02}'
 
 
-def write(path, scenes, narration, resolution):
+def write(path, scenes, narration, resolution, *, landscape=False):
     width, height = int(resolution[0]), int(resolution[1])
-    metrics = layout_metrics((width, height))
+    metrics = layout_metrics((width, height), landscape=landscape)
     font_size = metrics['font_size']
     outline = max(2, round(font_size * 0.085))
     shadow = max(1, round(font_size * 0.035))
@@ -153,7 +165,7 @@ Style: Default,DejaVu Sans,{font_size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H900000
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
-    entries = cues(scenes, narration, resolution=(width, height))
+    entries = cues(scenes, narration, resolution=(width, height), landscape=landscape)
     lines = []
 
     def safe(text):

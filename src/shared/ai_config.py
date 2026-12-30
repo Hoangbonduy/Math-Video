@@ -7,7 +7,7 @@ import os
 
 from src.shared._workflow_store import WorkflowError
 
-MODEL = "gpt-6.1-terra"
+MODEL = "gpt-6.2-sol"
 BUDGET_USD = 0.50
 MAX_REQUESTS = 6
 MAX_OUTPUT_TOKENS = 4096
@@ -49,13 +49,58 @@ def get_model():
     return os.environ.get('CODEX_MODEL', '').strip() or codex_settings().get('model') or MODEL
 
 
-def normalize_brief(value=None):
+def get_scene_model():
+    return os.environ.get('CODEX_MODEL', '').strip() or codex_settings().get('scene_model') or get_model()
+
+
+def model_settings():
+    config = codex_settings()
+    return dict(
+        model=get_model(),
+        reasoning_effort=config.get('reasoning_effort', 'medium'),
+        scene_model=get_scene_model(),
+        scene_reasoning_effort=config.get('scene_reasoning_effort', config.get('reasoning_effort', 'medium')),
+        judge_model=config.get('judge_model', 'gpt-6.3-astra'),
+        judge_reasoning_effort=config.get('judge_reasoning_effort', 'medium'),
+        model_override=bool(os.environ.get('CODEX_MODEL', '').strip()),
+    )
+
+
+def set_model_settings(value):
+    import re
+    from src.shared._workflow_store import atomic_write
+    keys = {'model', 'reasoning_effort', 'judge_model', 'judge_reasoning_effort'}
+    scene_keys = {'scene_model', 'scene_reasoning_effort'}
+    if not isinstance(value, dict) or set(value) not in (keys, keys | scene_keys):
+        raise WorkflowError('AI_CONFIG', 'Cấu hình phải có model và effort đầy đủ cho từng nhóm.')
+    for key in ('model', 'judge_model', *(['scene_model'] if 'scene_model' in value else [])):
+        if not isinstance(value[key], str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]{0,99}', value[key]):
+            raise WorkflowError('AI_CONFIG', 'Tên model không hợp lệ.')
+    for key in ('reasoning_effort', 'judge_reasoning_effort', *(['scene_reasoning_effort'] if 'scene_model' in value else [])):
+        if value[key] not in ('low', 'medium', 'high', 'xhigh'):
+            raise WorkflowError('AI_CONFIG', 'Effort không hợp lệ.')
+    if os.environ.get('CODEX_MODEL', '').strip():
+        raise WorkflowError('AI_CONFIG', 'CODEX_MODEL đang ghi đè model. Gỡ biến này và khởi động lại để lưu từ dashboard.')
+    config = provider_settings()
+    config.setdefault('codex', {}).update(value)
+    atomic_write(PROJECT_ROOT / 'settings/ai_provider.json', config)
+    return model_settings()
+
+
+def normalize_brief(value=None, *, video_mode=None):
+    from src.shared.video_mode import mode, mode_of
     if value is not None and not isinstance(value, dict):
         raise WorkflowError("INVALID_BRIEF", "Brief must be a JSON object")
     value = value or {}
-    if set(value) - set(DEFAULT_BRIEF):
+    if set(value) - (set(DEFAULT_BRIEF) | {"video_mode"}):
         raise WorkflowError("INVALID_BRIEF", "Brief contains unsupported fields")
-    brief = dict(DEFAULT_BRIEF, **value)
+    policy = mode(video_mode) if video_mode is not None else mode_of(value)
+    if "video_mode" in value and mode_of(value) != policy:
+        raise WorkflowError("INVALID_BRIEF", "Brief mode does not match the project")
+    defaults = dict(DEFAULT_BRIEF)
+    if policy.name == "long":
+        defaults.update(min_seconds=policy.minimum, max_seconds=policy.maximum, video_mode=policy.name)
+    brief = dict(defaults, **value)
     for name in ("language", "audience", "requirements"):
         if not isinstance(brief[name], str) or not brief[name].strip() or len(brief[name]) > 2000:
             raise WorkflowError("INVALID_BRIEF", f"Invalid {name}")
@@ -65,8 +110,8 @@ def normalize_brief(value=None):
         value = brief[name]
         if type(value) not in (int, float) or not math.isfinite(value):
             raise WorkflowError("INVALID_BRIEF", f"Invalid {name}")
-    if not 25 <= brief["min_seconds"] < brief["max_seconds"] <= 60:
-        raise WorkflowError("INVALID_BRIEF", "Target duration must stay within 25–60 seconds, with minimum below maximum")
+    if not policy.minimum <= brief["min_seconds"] < brief["max_seconds"] <= policy.maximum:
+        raise WorkflowError("INVALID_BRIEF", f"Target duration must stay within {policy.minimum}–{policy.maximum} seconds")
     if not 0.5 <= brief["read_units_per_second"] <= 10:
         raise WorkflowError("INVALID_BRIEF", "Reading rate must stay within 0.5–10 units per second")
     return brief

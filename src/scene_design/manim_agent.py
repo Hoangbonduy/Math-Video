@@ -58,7 +58,7 @@ def render_candidate(root,directory,session,context):
         response=session.call(phase,messages,schema=CODE_SCHEMA)
         result=dict(source='')
         try:
-            result=parse_object(response_text(response)); schema_check(result,CODE_SCHEMA)
+            result=parse_object(response_text(response, expected_model=session.client.model)); schema_check(result,CODE_SCHEMA)
             if result['requires_design_change']:
                 raise WorkflowError('DESIGN_CHANGE_REQUIRED',result['reason'] or 'Feedback requires a new design; C5 does not reopen approved designs')
             source=validate_code(result['source'],assets)

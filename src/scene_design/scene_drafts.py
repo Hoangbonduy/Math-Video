@@ -52,7 +52,7 @@ def current(root):
     script=next((a for a in reversed(project['artifacts']) if a['stage']=='script' and not a.get('invalidated')),None)
     index=root/'generation/checkpoint_5/ledger.json'
     if not script or not index.exists():return {}
-    from src.shared.ai_config import get_model,get_backend
+    from src.shared.ai_config import get_scene_model as get_model,get_backend
     result={}
     for path in store.read_json(index)['jobs']:
         job=store.read_json(store.project_path(root,path));i=job['input'];ref=job.get('draft')
@@ -225,7 +225,7 @@ def _register_reviewable(root):
 
 def failed_renders(root):
     """Expose verified V3 failed render evidence without creating an artifact."""
-    from src.shared.ai_config import get_model, get_backend
+    from src.shared.ai_config import get_scene_model as get_model, get_backend
     root=Path(root)
     index=root/'generation/checkpoint_5/ledger.json'
     if not index.exists():

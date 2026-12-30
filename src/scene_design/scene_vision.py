@@ -2,7 +2,7 @@
 import base64
 import json
 from src.shared.codex_client import CodexClient
-from src.shared.ai_config import get_model
+from src.shared.ai_config import get_scene_model as get_model
 from src.shared._workflow_store import WorkflowError
 from src.shared import _workflow_store as store
 
@@ -13,7 +13,7 @@ def review_model():
 
 class SceneReviewClient(CodexClient):
     def __init__(self):
-        super().__init__(vision=True)
+        super().__init__(vision=True, scene=True)
 
 def create_review_client():
     return SceneReviewClient()
@@ -46,9 +46,9 @@ def messages(root,story,design,manifest,checks,*,visual_handoff=None,visual_inte
         'No rigid HUD rule or external execution policy exists: judge motion against the approved script. '
         'AXIORA 2D SHORTS VISUAL CHECKS (Muc 15): '
         '(1) 0-3s mute readability & no frame-0 fade-in: verify frame 0 immediately shows the subject and situation clearly at full opacity (opacity 1, NO fade-in from blank/darkness) so the first 3 seconds are understandable on mute. '
-        '(2) Hook title dismissal & layout stability: in opening scenes, verify HookTitle is a single concise static line (no bounce) inside the safe zone and disappears completely by frame 90 (>=3.0s) without shifting the main visual layout. '
-        '(3) Pacing & focal clarity: verify a meaningful visual change happens roughly every 75-90 frames (2.5-3.0s), one clear focal point with matching-scale comparison panels (accent only on the active detail, no fake precision on qualitative simulations), and camera motion only when guiding eyes to new info. '
-        '(4) Shorts safe-zone clearance: verify all on-screen text, labels, formulas and CitationBadge (shown ~60-90 frames when citing a verified source) remain inside x=55..783, y=55..1250 on the 900x1600 canvas (clearing right-side Shorts UI and bottom burned-in captions). '
+        '(2) Hook title dismissal & layout stability: in opening scenes, verify the title is clear in 1-2 lines at y=160..352 and the muted opening shows contrast, action and a consequence in sequence (a scale effect alone is insufficient) inside the safe zone and disappears completely by frame 90 (>=3.0s) without shifting the main visual layout. '
+        '(3) Pacing & focal clarity: verify a meaningful visual change happens roughly every 45-75 frames after the opening hook, one clear focal point with matching-scale comparison panels (accent only on the active detail, no fake precision on qualitative simulations), and camera motion only when guiding eyes to new info. '
+        '(4) Shorts safe-zone clearance: verify all on-screen text, labels, formulas and CitationBadge (shown ~60-90 frames when citing a verified source) remain inside x=55..783, y=160..1152 on the 900x1600 canvas (clearing right-side Shorts UI and bottom burned-in captions). '
         '(5) Conclusion & loop-end alignment: in closing scenes, verify side-by-side conclusion readability (with applicability conditions if any) and that closing frames align back toward the opening visual composition for a seamless loop. '
         'TIMING POLICY: structural_only. Check only that storyboard beats provide start/end milestones, '
         'with numeric, ordered bounds within the scene. These times are planning estimates for code generation, '

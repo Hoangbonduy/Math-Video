@@ -48,7 +48,8 @@ def _write(path,data,allow_overwrite=False):
 
 
 def _ask(session,phase,instruction,context,schema):
-    return parse_object(response_text(session.call(phase,_messages(instruction,context),schema=schema)))
+    response = session.call(phase, _messages(instruction, context), schema=schema)
+    return parse_object(response_text(response, expected_model=session.client.model))
 
 
 def _story(session,context,index,previous,issues):

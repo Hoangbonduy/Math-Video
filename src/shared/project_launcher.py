@@ -52,12 +52,14 @@ class ProjectLauncher(ThreadingHTTPServer):
                 identifier = path.parent.relative_to(self.root).as_posix()
                 self.project_path(identifier)
                 project = read_json(path)
-                result.append(dict(id=identifier, topic=project['topic']))
+                result.append(dict(id=identifier, topic=project['topic'], video_mode=project.get("video_mode", "short")))
             except (WorkflowError, ValueError, KeyError, TypeError, OSError):
                 continue
         return result
 
-    def create_project(self, topic, request_id):
+    def create_project(self, topic, request_id, video_mode="short"):
+        from src.shared.video_mode import mode
+        mode(video_mode)
         if not isinstance(topic, str) or not topic.strip() or len(topic) > 200:
             raise ValueError('Nhập tên project từ 1 đến 200 ký tự.')
         # A retry of the same browser request must not create another project.
@@ -65,9 +67,9 @@ class ProjectLauncher(ThreadingHTTPServer):
         with self.lock:
             root = self.root / identifier
             if not root.exists():
-                wf.create_project(root, topic.strip())
+                wf.create_project(root, topic.strip(), video_mode=video_mode)
                 from src.idea.service import default_values, save_draft
-                values = default_values()
+                values = default_values(video_mode)
                 values['topic'] = topic.strip()
                 save_draft(root, values)
         return identifier
@@ -176,10 +178,12 @@ class LauncherHandler(BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError('Yêu cầu không hợp lệ.')
             if self.path.endswith('/create'):
-                identifier = self.server.create_project(data['topic'], data['request_id'])
+                identifier = self.server.create_project(data['topic'], data['request_id'], data.get('video_mode', 'short'))
                 self.send_json(200, dict(id=identifier))
             elif self.path.endswith('/open'):
-                self.send_json(200, dict(url=self.server.open_project(data['id'])))
+                url = self.server.open_project(data['id'])
+                project = read_json(self.server.project_path(data['id']) / 'project.json')
+                self.send_json(200, dict(url=url, video_mode=project.get('video_mode', 'short')))
             else:
                 self.server.delete_project(data['id'])
                 self.send_json(200, dict(ok=True))
@@ -206,7 +210,8 @@ HTML = '''<!doctype html>
 <p>Tạo video mới hoặc tiếp tục một project đã lưu.</p>
 <form id="create"><label for="topic">Tên project mới</label><div class="row">
 <input id="topic" name="topic" required maxlength="200" placeholder="Ví dụ: Đạo hàm là gì?">
-<button type="submit">Tạo project</button></div></form>
+<button type="submit" value="short">Tạo Short</button>
+<button type="submit" value="long">Tạo video dài</button></div></form>
 <p id="message" role="status" aria-live="polite"></p>
 <h2>Project đã lưu</h2><div id="projects">Đang tải…</div>
 <p class="hint">Các project được lưu riêng trong data/projects. Chọn “Ý tưởng mới” trong project để quay về đây.</p>
@@ -282,16 +287,18 @@ async function load() {
 let pendingCreate;
 document.getElementById('create').onsubmit = async event => {
   event.preventDefault();
-  const button = event.currentTarget.querySelector('button'); button.disabled = true;
+  const buttons = [...event.currentTarget.querySelectorAll('button')];
+  buttons.forEach(button => button.disabled = true);
+  const video_mode = event.submitter?.value || 'short';
   const topic = document.getElementById('topic').value.trim();
-  if (!pendingCreate || pendingCreate.topic !== topic) pendingCreate = {topic, request_id:crypto.randomUUID()};
+  if (!pendingCreate || pendingCreate.topic !== topic || pendingCreate.video_mode !== video_mode) pendingCreate = {topic, video_mode, request_id:crypto.randomUUID()};
   message.textContent = 'Đang tạo project…';
   try {
     const result = await action('/api/projects/create', pendingCreate);
     await openProject(result.id);
     pendingCreate = null;
   } catch (error) { message.textContent = error.message; }
-  finally { button.disabled = false; }
+  finally { buttons.forEach(button => button.disabled = false); }
 };
 window.addEventListener('pageshow', () => {
   message.textContent = '';

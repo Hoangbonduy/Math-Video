@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 import math
+from src.shared.video_mode import mode, mode_of
 import copy
 import hashlib
 import json
@@ -16,6 +17,8 @@ STAGES = ("script", "scene_design", "scene_clip", "scene_av", "final_video", "co
 SCENE_STAGES = ("scene_design", "scene_clip", "scene_av")
 
 def stages(project):
+    if mode_of(project).name == "long":
+        return ("script", "scene_design", "final_video", "completed")
     return STAGES if project.get("c7_enabled") else tuple(s for s in STAGES if s != "scene_av")
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*\Z")
 
@@ -144,10 +147,10 @@ def _validate(root, project, reviews):
                     raise ValueError("Review status disagrees with decision")
                 if status == "changes_requested" and not request["feedback"]:
                     raise ValueError("Revision decision requires feedback")
-                if status == "approved" and artifacts[key].get("origin") == "ai":
+                if status == "approved" and requires_read_check(artifacts[key]):
                     check = request["read_check"]
                     seconds = check["seconds"]
-                    if (type(seconds) not in (int, float) or not math.isfinite(seconds) or not 30 <= seconds <= 60
+                    if (type(seconds) not in (int, float) or not math.isfinite(seconds) or not mode_of(project).accepts(seconds)
                         or check["sha256"] != artifacts[key]["sha256"]):
                         raise ValueError("AI approval requires a measured read check for this exact script")
                     if 'approval_binding' in artifacts[key]:
@@ -213,6 +216,10 @@ def _approval_snapshot(artifact, request):
         read_check=request.get('read_check')))
 
 
+def requires_read_check(artifact):
+    return artifact.get("origin") in ("ai", "editorial_import")
+
+
 def _verify_script_approval(artifact, request):
     snapshot = artifact.get('approval_binding')
     if snapshot is None:
@@ -225,7 +232,7 @@ def _verify_script_approval(artifact, request):
     seconds = check.get('seconds')
     if (request['status'] != 'approved' or request['decision'] != 'approve'
         or not request['decided_at'] or type(seconds) not in (int, float)
-        or not math.isfinite(seconds) or not 30 <= seconds <= 60
+        or not math.isfinite(seconds) or not mode_of(artifact).accepts(seconds)
         or check.get('sha256') != artifact['sha256']):
         raise WorkflowError('APPROVAL_CHANGED', 'Invalid measured read time for this script approval')
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False,
@@ -237,7 +244,7 @@ def _prerequisites(root, project, reviews):
         for scene_id in _targets(project, stage):
             artifact = _latest(project, stage, scene_id)
             _verify(root, artifact)
-            if stage == 'script' and artifact.get('origin') == 'ai':
+            if stage == 'script' and requires_read_check(artifact):
                 _verify_script_approval(artifact, _request(reviews, artifact))
 
 
@@ -282,6 +289,9 @@ def _view(root, project, reviews):
                 current_artifacts=current, pending_reviews=pending,
                 needs_revision=revisions, review_history=reviews["requests"], next_actions=actions,
                 integrity_issues=issues, final_path=final_path)
+    result["video_mode"] = mode_of(project).name
+    if result["video_mode"] == "long":
+        result["media_directives"] = project.get("media_directives", {})
     result["scene_revisions"] = reviews.get("scene_revisions", [])
     result["assembly_manifest"] = project.get("assembly_manifest")
     result["design_previews"] = project.get("design_previews", {})
@@ -307,17 +317,18 @@ def _view(root, project, reviews):
     return result
 
 
-def create_project(project_dir, topic, *, brief=None):
+def create_project(project_dir, topic, *, brief=None, video_mode="short"):
+    policy = mode(video_mode)
     if not isinstance(topic, str) or not topic.strip():
         raise WorkflowError("INVALID_INPUT", "A nonempty project topic is required")
-    if brief is not None:
+    if brief is not None or policy.name == "long":
         from src.shared.ai_config import normalize_brief
-        brief = normalize_brief(brief)
+        brief = normalize_brief(brief, video_mode=policy.name)
     with store.locked_project(project_dir, create=True) as root:
         if any(path.name != ".workflow.lock" for path in root.iterdir()):
             raise WorkflowError("PROJECT_EXISTS", "Project directory is not empty; use a new directory")
         project = dict(schema_version=1, project_id=uuid.uuid4().hex, revision=0,
-                       topic=topic.strip(), stage="script", status="ready", scene_ids=[],
+                       topic=topic.strip(), video_mode=policy.name, stage="script", status="ready", scene_ids=[],
                        artifacts=[], created_at=_now(), updated_at=_now())
         if brief is not None:
             project["brief"] = brief
@@ -372,6 +383,8 @@ def _submit(root, project, reviews, stage, version, source, scene_id, scene_ids,
     artifact = dict(stage=stage, scene_id=scene_id, version=version, path=relative,
                     sha256=checksum, created_at=_now(), mock=mock)
     if stage == "script":
+        if mode_of(project).name == "long":
+            artifact["video_mode"] = "long"
         artifact["scene_ids"] = scene_ids
         project["scene_ids"] = scene_ids
     project["artifacts"].append(artifact)

@@ -3,13 +3,13 @@ import copy
 import ast
 import hashlib
 from pathlib import Path
-from src.idea.content import parse_object
 from src.shared import _workflow_store as store
 from src.shared._workflow_store import WorkflowError
 from src.shared import ai_config
-from src.shared.ai_utils import response_text, redact
+from src.shared.ai_utils import redact
 from src.scene_design import scene_contract as contract, scene_references, scene_theme, plan_validation
 from src.scene_design import scene_pipeline as legacy, scene_vision
+from src.scene_design.scene_pipeline import _ask
 from src.scene_design.design import CODE_SCHEMA, validate_code
 
 VERSION=3
@@ -22,10 +22,6 @@ def _progress(session,phase,index):
     checkpoint()
     session.job.update(progress=phase,design_pipeline=VERSION,repair_round=index,max_repairs=session.job.get('max_repairs',MAX_REPAIRS))
     session.save()
-
-
-def _ask(session,phase,instruction,context,schema):
-    return parse_object(response_text(session.call(phase,legacy._messages(instruction,context),schema=schema)))
 
 
 def validate_plan(plan,context):
@@ -75,6 +71,14 @@ def _slim_context(context,*,for_plan=False,repair_round=0):
     has_handoff=bool(slim.get('visual_handoff'))
     if 'script' in slim:
         slim['script']=_slim_script(slim['script'],has_handoff)
+        if slim.get('video_mode') == 'long':
+            sid = slim.get('scene', {}).get('scene_id')
+            scenes = slim['script'].get('scenes', [])
+            index = next((i for i, item in enumerate(scenes) if item['scene_id'] == sid), 0)
+            slim['script']['scenes'] = [
+                dict(scene_id=item['scene_id'], visual_intent=item.get('visual_intent', ''))
+                for item in scenes[max(0, index - 1):index + 2]
+            ]
     if 'system_capabilities' in slim:
         slim['system_capabilities']=_slim_capabilities(slim['system_capabilities'],minimal=(repair_round>0))
     if for_plan:
@@ -87,25 +91,53 @@ def _slim_context(context,*,for_plan=False,repair_round=0):
     return slim
 
 
+def _mode_instruction(context, short, long):
+    return long if context.get('video_mode') == 'long' else short
+
+
+SHORTS_VISUAL_RULES = (
+    'Keep important graphics at y=384..1152, labels inside x=55..783. Reserve y>1152 for captions and UI. '
+    'Opening scene only: make the contrast obvious on mute at frame 0. Start the action in frames 0..29, '
+    'show a meaningful change or close-up in 30..59, then a surprising consequence in 60..89. '
+    'Compress these beats for shorter openings. Never invent numbers or omit necessary conditions. '
+    'A spring alone does not count as action. Show a high-contrast 3-7 word title in 1-2 lines '
+    'inside x=55..783 y=160..352, >=56px, no caption duplication. Use HookTitle for one line or '
+    'tracked custom text for two lines. Hide by frame 90 without shifting layout. '
+)
+
+CHARACTER_CONTINUITY_RULES = (
+    ' CHARACTER CONTINUITY: A recurring protagonist/listener is one immutable character across the entire video. '
+    'Keep the same perceived person, gender presentation, face/skin, hairstyle or hat, outfit colors, and distinctive '
+    'accessories in every scene. A diagram, close-up, headphones, or simplified icon must retain at least the same '
+    'face plus two visible identity anchors. Never silently replace that character with a different person. '
+)
+
+
 def _plan(session,context,index,previous,issues):
     plan_context=_slim_context(dict(context,previous_visual_plan=previous,issues=issues),for_plan=True)
-    result=_ask(session,f'v3_plan_{index}',
+    instruction = _mode_instruction(context,
         'Plan one Axiora 2D Shorts Remotion scene from script/visual_intent. '
         'Preserve scene_id, narration, duration=target_seconds exactly; keep motion/reveals active through narration with consecutive timed beats (start/end milestones, no long hold). '
-        '900x1600 logical canvas (exported 1080x1920, 30fps; coords in 900x1600); keep text/labels/citations in safe zone x=55..783, y=55..1250 (>=117px right, >=350px bottom). '
+        '900x1600 logical canvas (exported 1080x1920, 30fps; coords in 900x1600); keep text/labels/citations in safe zone x=55..783, y=160..1152 (>=117px right, >=448px bottom). '
         'AXIORA RULES: '
         '(1) Frame-0 (Muc 3&8): If is_opening_scene, full subject/situation visible at frame 0 (opacity 1, no fade-in), HeroSpring 0.85->1.0 in frames 0..11. '
-        '(2) HookTitle (Muc 4): If is_opening_scene, static 1-line HookTitle (3-7 words, not verbatim narration, #0B1120 on #FACC15, fontSize 56, top 180 in 150..267), frames 0..89, hidden at 90 without shift/bounce. '
+        + SHORTS_VISUAL_RULES +
         '(3) Depth (Muc 5): StageBackground theme (math_logic, psychology_brain, everyday_physics), dotOpacity 0.14 (0.06/0 if dense), keep across scenes. '
         '(4) Focal (Muc 6): 2D vector style, fonts, layered depth/shadows; single subject ~45-65% width (405-585px); matching-scale comparisons, accent active detail only. '
-        '(5) Pacing & Sim (Muc 10&11): Visual change every 75-90 frames (2.5-3.0s); camera moves only to direct eyes; simulate cause-process-outcome in shared frame without fake numeric precision. '
+        '(5) Pacing & Sim (Muc 10&11): Visual change every 45-75 frames after the hook; camera moves only to direct eyes; simulate cause-process-outcome in shared frame without fake numeric precision. '
         '(6) Citation (Muc 12): Verified study/model during mechanism explanation only (never premature/fabricated), CitationBadge (author, year, source) 60-90 frames in safe zone. '
         '(7) Answer & Loop (Muc 13&14): If concluding/is_closing_scene, side-by-side results in safe margins, highlight decisive difference, answer opening question+conditions, transition toward opening_scene_in_video to loop seamlessly. '
         'Continue from previous_scene_in_video (objects, groups, visual_strategy, palette, scale); never bounce to script agent. '
+        + CHARACTER_CONTINUITY_RULES +
         'Observable criteria; beat times are approximate milestones (not exact speech sync). '
         'Declare semantic objects[].id and groups[].members (every member must exist in objects[].id), beats[].narration_excerpt (joined verbatim == narration), 1..16 APIs (StageBackground, HookTitle, HeroSpring, CitationBadge as needed) & valid recipe_ids; return best implementable construction (note uncertainty in visual_strategy). '
         'Return compact single-line JSON (no indentation or extra whitespace) matching the supplied schema.',
-        plan_context,PLAN_SCHEMA)
+        'Plan one wide Remotion scene, logically 1600x900 at 30 fps. Preserve scene_id, exact narration and '
+        'duration. Keep text in x=80..1520 y=45..765. Change visual action or framing every 10–15 seconds. '
+        'Plan observable cause and effect, retain relevant palette and style, use the same scale when comparing, '
+        'and avoid invented numbers. Return sparse beat milestones with excerpts that reconstruct the exact '
+        'narration and declare tracked objects and groups. Refer to verified sources during the relevant beat.')
+    result=_ask(session,f'v3_plan_{index}',instruction,plan_context,PLAN_SCHEMA)
     return plan_validation.prepare(result,context)
 
 
@@ -126,39 +158,45 @@ def _code(session,context,plan,references,index,previous,issues):
     else:
         payload['selected_references']=references
     code_context=_slim_context(payload,for_plan=False,repair_round=index)
-    result=_ask(session,f'v3_code_{index}',
+    instruction = _mode_instruction(context,
         'Write runnable React TSX exporting GeneratedScene. Import only react, remotion, ./kit. '
         'Use useCurrentFrame, useVideoConfig (fps only; never size to output width/height), interpolate, spring. No registerRoot/Composition. '
         'Fixed 900x1600 CSS px canvas (absolute coords or SVG viewBox). '
         'Use ./kit (StageBackground, HookTitle, HeroSpring, CitationBadge, Text, Formula[tex], Panel) with id="..."; on custom SVG/HTML elements MUST use data-object-id="..." (NOT id="..."). '
         'Animate math/physics geometry in CSS/SVG from shared parameters; inline graphics only (no images, audio, video, URLs, CSS animations, timers, random, fs, net, env). '
         'SHORTS RULES: '
-        'Keep ALL text/formulas/CitationBadge inside x=55..783, y=55..1250 (>=117px right, >=350px bottom); Vietnamese primary text >=56px, annotations >=26px. '
+        'Keep ALL text/formulas/CitationBadge inside x=55..783, y=160..1152 (>=117px right, >=448px bottom); Vietnamese primary text >=56px, annotations >=26px. '
         'Use flex column with gap >=20 or non-overlapping bounds so text never overlaps/clips. '
         '<StageBackground id="stage_bg" theme="math_logic"|"psychology_brain"|"everyday_physics" dotOpacity={0.14} /> (0.06/0 if dense). '
         'Frame-0 opacity: 1 (no fade-in); wrap hero in <HeroSpring id="hero"> (0.85->1.0 in 12 frames). '
-        'If is_opening_scene, full situation at frame 0 + static 1-line <HookTitle id="hook_title" top={180}> (3-7 words, #0B1120 on #FACC15, fontSize 56) hidden >=90 without bounce/shift. '
-        'Single focal point (45-65% width or matching-scale panels, accent active detail, soft shadows); visual change every 75-90 frames; camera moves only to guide eyes; shared-frame simulation without fake precision. '
+        + SHORTS_VISUAL_RULES +
+        'Single focal point (45-65% width or matching-scale panels, accent active detail, soft shadows); visual change every 45-75 frames after the hook; camera moves only to guide eyes; shared-frame simulation without fake precision. '
         'Render <CitationBadge author=... year=... source=... startFrame=... durationFrames={75} /> (60-90 frames) in safe zone when citing. '
         'If is_closing_scene, side-by-side conclusion/conditions in safe zone and loop transition toward opening_scene_in_video.code. '
         'Reuse previous_scene_in_video.code theme/palette/typography/styling/end state; keep plan milestones (estimates), geometry/labels distinct, and fixes in previous_code/issues/repair_history. '
+        + CHARACTER_CONTINUITY_RULES +
         'Return compact single-line JSON with runnable source, requires_design_change=false, and reason="".',
-        code_context,CODE_SCHEMA)
+        'Write runnable React TSX exporting the named GeneratedScene component. Import only react, remotion '
+        'and ./kit. Use inline CSS or SVG and deterministic motion with useCurrentFrame. Use fixed 1600x900 '
+        'logical coordinates and keep text inside x=80..1520 y=45..765. Track each meaningful element with '
+        'data-object-id or the kit id prop. Follow the timed visual plan. Never request URLs, files, images, '
+        'audio, video, timers, randomness or browser credentials. Return compact JSON matching the schema.')
+    result=_ask(session,f'v3_code_{index}',instruction,code_context,CODE_SCHEMA)
     contract.structure(result,CODE_SCHEMA,'remotion_code')
     # Even a requested design change can carry a useful implementation: validate/run it.
     source=result['source']
     return validate_helper_calls(validate_code(source,context['assets']['assets']),references)
 
 
-def _manifest(plan):
+def _manifest(plan, render_profile=None):
     return dict(schema_version=VERSION,render_engine='remotion',scene_id=plan['scene_id'],narration=plan['narration'],
         purpose=plan['goal'],duration=plan['duration'],visual_strategy=plan['visual_strategy'],
-        objects=plan['objects'],groups=plan['groups'],graphs=[],render_profile=scene_theme.profile(),
+        objects=plan['objects'],groups=plan['groups'],graphs=[],render_profile=render_profile or scene_theme.profile(),
         layout_plan=copy.deepcopy(plan))
 
 
 def render_code(root,work,session,design,source,config):
-    from src.scene_design import scene_generation as sg, scene_evidence
+    from src.scene_design import scene_generation as sg, scene_evidence, media_scene
     checksum=hashlib.sha256(source.encode()).hexdigest()
     path=work/'code_render.json'
     record=store.read_json(path) if path.exists() else None
@@ -178,7 +216,7 @@ def render_code(root,work,session,design,source,config):
         store.materialize(root,code_path,content=source.encode())
         record=dict(status='running',version=version,code_path=code_path,source_sha256=checksum)
         store.atomic_write(path,record)
-        settings=dict(scene_theme.render_profile(config['render']),target_duration=design['duration'],collect_layout=True)
+        settings=dict(media_scene.profile(config['render']),target_duration=design['duration'],collect_layout=True)
         output=sg.RENDERER(root,design['scene_id'],version,code_path,'GeneratedScene',settings)
         if output['status']!='success':
             record.update(status='failed',error=output.get('error'));store.atomic_write(path,record)
@@ -187,11 +225,13 @@ def render_code(root,work,session,design,source,config):
     ref=sg.render_reference(root,design['scene_id'],Path(report['video_path']),
         dict(clip_version=record['version'],code_path=record['code_path']))
     ref['video'].pop('layout_telemetry',None)
-    ref.update(preview_engine='direct_code',render_profile=scene_theme.profile(),scene_id=design['scene_id'],
+    wide = config['render'].get('frame_height') == 9
+    canvas = 'LandscapeCanvas.tsx' if wide else 'Root.tsx'
+    ref.update(preview_engine='direct_code',render_profile=media_scene.canvas_profile(wide),scene_id=design['scene_id'],
         job_id=session.job['job_id'],metadata_sha256=store.digest(root/ref['metadata_path']),
         plan_sha256=scene_evidence.fingerprint(design['layout_plan']),
         component_sha256=store.digest(Path(__file__).resolve().parents[2]/'remotion/src/kit.tsx'),
-        canvas_sha256=store.digest(Path(__file__).resolve().parents[2]/'remotion/src/Root.tsx'),
+        canvas_sha256=store.digest(Path(__file__).resolve().parents[2]/'remotion/src'/canvas),
         theme_sha256=store.digest(Path(scene_theme.__file__)))
     store.atomic_write(path,dict(record,status='success',reference=ref))
     return ref
@@ -293,7 +333,13 @@ def generate(root,directory,session,context):
     assets=context.get('shared_assets') or dict(assets=[],failures=[],fallback_required=False)
     legacy._write(directory/'assets.json',assets)
     if context.get('visual_handoff'):legacy._write(directory/'visual_handoff.json',context['visual_handoff'])
-    context=dict(context,system_capabilities=capabilities,render_profile=scene_theme.profile(),assets=assets)
+    from src.scene_design.media_scene import canvas_profile
+    wide = context.get('video_mode') == 'long'
+    profile = canvas_profile(wide)
+    if wide:
+        capabilities = dict(capabilities, frame_contract=profile,
+                            reference_rule='Use 1600x900 logical CSS coordinates and a named GeneratedScene.')
+    context=dict(context,system_capabilities=capabilities,render_profile=profile,assets=assets)
     use_vision=(context.get('visual_review')
                 if 'visual_review' in context and context.get('visual_review') is not None
                 else ai_config.scene_visual_review_enabled())
@@ -331,7 +377,7 @@ def generate(root,directory,session,context):
             legacy._write(work/'references.json',references)
             if references['missing']:
                 raise WorkflowError('INVALID_SCENE_REFERENCE','Unavailable APIs: '+', '.join(references['missing']))
-            design=_manifest(plan);design['generation_job_id']=job['job_id']
+            design=_manifest(plan, context['render_profile']);design['generation_job_id']=job['job_id']
             legacy._write(work/'design.json',design)
             _progress(session,'writing_code' if index==0 else 'repairing_code',index)
             history=[dict(round=p.parent.name,issues=store.read_json(p)['issues'])
@@ -418,15 +464,22 @@ def generate(root,directory,session,context):
 
 def render_final(root, artifact, config=None):
     """Rerender approved source at native final resolution without model calls."""
-    from src.scene_design import scene_generation as sg
+    from src.scene_design import scene_generation as sg, media_scene
     root=Path(root)
+    if artifact.get('origin') == 'media_template':
+        return media_scene.render_final(root, artifact, config or sg._config(root))
+    if artifact.get('origin') == 'editorial_template':
+        from src.scene_design import editorial_scene
+        return editorial_scene.render_final(root, artifact, config or sg._config(root))
     legacy.verify_quality(root,artifact)
     ref=artifact['remotion_render']
     if store.digest(root/ref['code_path'])!=ref['code_sha256']:
         raise WorkflowError('ARTIFACT_CHANGED','Approved source changed')
     design=store.read_json(root/artifact['path'])
+    profile = ref.get('render_profile', {})
+    canvas = 'LandscapeCanvas.tsx' if profile.get('logical_width') == 1600 else 'Root.tsx'
     for name,checksum in [('../../remotion/src/kit.tsx',ref.get('component_sha256')),
-                          ('../../remotion/src/Root.tsx',ref.get('canvas_sha256')),
+                          ('../../remotion/src/' + canvas,ref.get('canvas_sha256')),
                           ('scene_theme.py',ref.get('theme_sha256'))]:
         if checksum and store.digest(Path(__file__).parent/name)!=checksum:
             raise WorkflowError('ARTIFACT_CHANGED','Shared component/theme changed after scene review')
@@ -436,7 +489,7 @@ def render_final(root, artifact, config=None):
     # Keep the source and logical camera fixed; only increase pixel density.
     version=sg._clip_version(root,design['scene_id'])
     output=sg.RENDERER(root,design['scene_id'],version,ref['code_path'],'GeneratedScene',
-        dict(scene_theme.render_profile((config or sg._config(root))['render'],final=True),
+        dict(media_scene.profile((config or sg._config(root))['render'],final=True),
               target_duration=design['duration'],collect_layout=True))
     if output['status']!='success':
         return output
@@ -473,6 +526,7 @@ def compare_layouts(preview,final,design,tolerance=.03):
             if x is None or y is None or any(abs(v-w)>tolerance for v,w in zip(x['box'],y['box'])):
                 issues.append(dict(frame=frame,object_ids=[oid],problem='Final geometry differs from reviewed preview'))
             checked+=1
+    profile = design.get('render_profile') or scene_theme.profile()
     return dict(passed=not issues,issues=issues,compared_objects=checked,
-        tolerance_scene_units=tolerance,preview_resolution=[360,640],final_resolution=[1080,1920],
-        frame_contract=scene_theme.profile())
+        tolerance_scene_units=tolerance,preview_resolution=profile['preview_resolution'],
+        final_resolution=profile['final_resolution'],frame_contract=profile)

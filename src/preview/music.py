@@ -5,7 +5,7 @@ from src.shared._workflow_store import WorkflowError
 
 MUSIC_DIR = Path(__file__).resolve().parents[2] / 'music'
 EXTENSIONS = {'.mp3', '.wav', '.m4a', '.aac', '.flac', '.ogg', '.opus'}
-MIX_VERSION = 2
+MIX_VERSION = 3
 
 
 def tracks():
@@ -33,25 +33,28 @@ def selection(track_id=None):
 
 
 def mix_arguments(path, duration, sfx_path=None):
-    # Normalize both sources before setting the music well below the narrator.
-    # Sidechain ducking further lowers music during speech; limiter catches peaks.
-    fade = min(1.5, duration / 4)
+    # Release slowly enough that the bed stays down through short scene gaps.
+    fade_in = min(1.0, duration / 4)
+    fade_out = min(0.9, duration / 4)
     inputs = ['-stream_loop', '-1', '-i', str(path)]
     sfx_filter = ''
     mix_inputs = '[voice][ducked]'
     mix_count = 2
     if sfx_path is not None:
         inputs.extend(['-i', str(sfx_path)])
-        sfx_filter = '[2:a]aresample=48000[sfx];'
+        sfx_filter = '[2:a]aresample=48000,aformat=channel_layouts=stereo[sfx];'
         mix_inputs = '[voice][ducked][sfx]'
         mix_count = 3
     filters = (
-        '[0:a]loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000,asplit=2[voice][key];'
-        '[1:a]loudnorm=I=-20:TP=-2:LRA=7,aresample=48000,volume=0.5,'
-        f'afade=t=in:d={fade:.6f},afade=t=out:st={duration-fade:.6f}:d={fade:.6f}[music];'
-        '[music][key]sidechaincompress=threshold=0.08:ratio=2:attack=25:release=250[ducked];'
+        '[0:a]loudnorm=I=-16:TP=-1.5:LRA=7,aresample=48000,'
+        'aformat=channel_layouts=stereo,asplit=2[voice][key];'
+        f'[1:a]atrim=duration={duration:.6f},'
+        'highpass=f=75,equalizer=f=2200:t=o:w=1.5:g=-4,'
+        'loudnorm=I=-32:TP=-6:LRA=5,aresample=48000,aformat=channel_layouts=stereo,'
+        f'afade=t=in:d={fade_in:.6f},afade=t=out:st={duration-fade_out:.6f}:d={fade_out:.6f}[music];'
+        '[music][key]sidechaincompress=threshold=0.024:ratio=4:attack=12:release=420[ducked];'
         f'{sfx_filter}'
-        f'{mix_inputs}amix=inputs={mix_count}:duration=first:normalize=0,alimiter=limit=0.95:level=false[out]'
+        f'{mix_inputs}amix=inputs={mix_count}:duration=first:normalize=0,alimiter=limit=0.95:level=false:latency=1[out]'
     )
     return [*inputs, '-filter_complex', filters,
             '-map', '0:v:0', '-map', '[out]', '-t', str(duration)]

@@ -105,6 +105,10 @@ def align_evidence_spacing(script, sources, *, schema=SCRIPT_SCHEMA, brief=None,
 
 def narration_budget(brief):
     """Leave room for visual pauses; the selected maximum still caps narration."""
+    if brief.get('video_mode') == 'long':
+        rate = brief['read_units_per_second']
+        return dict(min_units=math.ceil((brief['min_seconds'] - 15) * rate),
+                    max_units=math.floor(brief['max_seconds'] * rate))
     return dict(min_units=max(75, math.floor(brief['min_seconds'] * 1.8)),
                 max_units=math.floor(brief['max_seconds'] * brief['read_units_per_second']))
 
@@ -184,6 +188,13 @@ def prompt_sources(topic, brief, sources):
     result = []
     for source in sources:
         text = source['text']
+        title = source.get('title') or ''
+        # Browser titles often append a site name that is absent from the article heading.
+        heading = re.split(r'\s+[|–—-]\s+', title, maxsplit=1)[0].strip()
+        if len(heading) >= 20:
+            anchor = re.search(re.escape(heading), text, flags=re.IGNORECASE)
+            if anchor and len(text) - anchor.end() >= 200:
+                text = text[anchor.end():].lstrip()
         if len(text.encode('utf-8')) > SOURCE_PROMPT_BYTES:
             hint = ' '.join((topic, brief.get('requirements', ''), source.get('search_excerpt', '')))
             terms = set(re.findall(r'\w{4,}', hint.casefold())) - stop
@@ -202,7 +213,7 @@ def prompt_sources(topic, brief, sources):
                 if score > best_score:
                     best_score, best = score, window
             text = best
-        result.append(dict(source_id=source['source_id'], title=source.get('title', '')[:300],
+        result.append(dict(source_id=source['source_id'], title=title[:300],
                            final_url=source.get('final_url', source.get('url', ''))[:2048], text=text))
     return result
 
@@ -227,7 +238,8 @@ def writing_messages(topic, brief, sources, *, previous=None, feedback=None, gui
         "Tổng số tiếng lời đọc, tính cả câu chốt, phải nằm trong narration_budget, đếm theo khoảng trắng; "
         "không bôi chữ để kéo đủ min_seconds hoặc max_seconds, phần thời gian còn lại dành cho nhịp nghỉ và hình ảnh Remotion. "
         "Chỉ phát biểu khoa học nền tảng lấy từ tài liệu đã xác minh trong sources mới bắt buộc claims với quote nguyên văn từ sources; "
-        "tránh chèn tên tạp chí hay trích dẫn tiếng Anh dài vào lời đọc khi thẻ nguồn trên hình đã hiển thị. "
+        "dùng câu trong nội dung bài để làm bằng chứng, không lấy tiêu đề trang hoặc mục điều hướng. "
+        "Tránh chèn tên tạp chí hay trích dẫn tiếng Anh dài vào lời đọc khi thẻ nguồn trên hình đã hiển thị. "
         "Câu hỏi tương tác không cần trích dẫn nguồn. Nếu đưa dữ kiện toán học người dùng vào claims, "
         "dùng source_id=user_idea và quote chép nguyên văn từ user_idea_source.text. "
         "Không bịa nguồn, URL hoặc dùng dữ kiện ngoài sources/ý tưởng. "
@@ -322,8 +334,9 @@ def markdown(script, sources, duration, judge=None):
     if isinstance(judge, dict) and 'naturalness_score' in judge and 'clarity_score' in judge:
         revs = judge.get('revisions') or 0
         rev_note = f" · sau {revs} lượt sửa" if revs else ""
+        score_label = "Điểm bản nháp trước khi Sol sửa" if judge.get('applies_to') == 'initial_draft' else "Điểm đánh giá"
         lines.append(
-            f"Điểm đánh giá ({judge.get('model', 'gpt-6.1-sol')}): "
+            f"{score_label} ({judge.get('model', 'gpt-6.3-astra')}): "
             f"Độ tự nhiên {judge['naturalness_score']}% · Độ dễ hiểu {judge['clarity_score']}%{rev_note}."
         )
     lines += ["", "## Lời đọc", "", duration["narration"], "", "## Các cảnh và ý tưởng minh họa", ""]

@@ -4,7 +4,7 @@ let currentPage = ['idea', 'design', 'export', 'history'].includes(location.hash
 let editorTab = 'narration', refreshing = false, taskSignature = ''; 
 let ideaDraft, ideaBusy = false, workflowBusy = false, apiCompatible = false;
 let remotionRuntime, workflowTasks = {};
-let aiProvider = null, providerPending = false;
+let aiProvider = null, providerPending = false, modelDraft = null;
 let codexAuth = null, codexAuthPending = false, codexLoginMethod = 'device', codexAuthSignature = '';
 let previewMode = null, previewPlayback = null, subtitlesVisible = true, sceneReviewOpen = false;
 const previewAttempts = new Set();
@@ -216,7 +216,40 @@ function renderAIProvider() {
     }catch(error){select.value=state.ai_backend;notice(error.message,true);}
     finally{providerPending=false;renderAIProvider();}
   };
-  el('small','Model: '+aiProvider.model,panel);
+  const draft = modelDraft || aiProvider;
+  const inputs = {};
+  for (const [title,modelKey,effortKey] of [
+    ['Viết kịch bản','model','reasoning_effort'],
+    ['Tạo cảnh','scene_model','scene_reasoning_effort'],
+    ['Đọc, đánh giá kịch bản','judge_model','judge_reasoning_effort']
+  ]) {
+    el('h3',title,panel);
+    const model = field(panel,'Model','input',draft[modelKey] || (modelKey==='scene_model' ? draft.model : ''),modelKey);
+    model.type='text';model.required=true;model.maxLength=100;
+    const effort = field(panel,'Reasoning effort','select','',effortKey);
+    for(const value of ['low','medium','high','xhigh']) {const option=el('option',value,effort);option.value=value;}
+    effort.value=draft[effortKey] || (effortKey==='scene_reasoning_effort' ? draft.reasoning_effort : 'medium');
+    const unavailable = modelKey==='scene_model' && !('scene_model' in aiProvider);
+    if (!unavailable) {inputs[modelKey]=model;inputs[effortKey]=effort;}
+    if (unavailable) el('small','Cấu hình riêng cho cảnh sẽ khả dụng sau lần khởi động server tiếp theo.',panel);
+    for(const input of [model,effort]) {
+      input.disabled=unavailable || workflowBusy || providerPending || codexAuthPending || aiProvider.model_override;
+      input.oninput=()=>{modelDraft=Object.fromEntries(Object.entries(inputs).map(([key,node])=>[key,node.value]));};
+    }
+  }
+  button(panel,'Lưu mô hình',async()=>{
+    const settings=Object.fromEntries(Object.entries(inputs).map(([key,node])=>[key,node.value.trim()]));
+    modelDraft=settings;providerPending=true;renderAIProvider();
+    try {
+      const response=await fetch('/api/ai-models',{method:'POST',headers:{'Content-Type':'application/json','X-Review-Token':token},body:JSON.stringify({request_id:crypto.randomUUID(),settings})});
+      const data=await response.json();if(!response.ok)throw Error(data.error);
+      aiProvider={...aiProvider,...data};modelDraft=null;await refresh();
+      notice('Đã lưu mô hình cho các lượt tạo tiếp theo.');
+    }catch(error){notice(error.message,true);}
+    finally{providerPending=false;renderAIProvider();}
+  },'primary').disabled=workflowBusy || providerPending || codexAuthPending || aiProvider.model_override;
+  el('small',aiProvider.model_override ? 'CODEX_MODEL đang ghi đè cấu hình. Gỡ biến này và khởi động lại để chỉnh model.' : 'Áp dụng cho mọi dự án trên máy và các lượt tạo tiếp theo.',panel);
+
 }
 function field(parent, title, tag, value, name) {
   const wrapper = el('label', undefined, parent, 'field');
@@ -248,7 +281,7 @@ function render() {
   if (!sid) { emptyViewer($('viewer'), 'Chưa có cảnh', 'Duyệt kịch bản trước khi tạo thiết kế cảnh.'); $('editor').hidden = true; $('feedback').hidden = true; return; }
   $('feedback').hidden = false;
   const artifacts = state.artifacts.filter(a => a.scene_id === sid && ['scene_design','scene_clip','scene_av'].includes(a.stage));
-  const preferred = currentPage === 'design' ? latest(sid,'scene_design') : latest(sid,'scene_av') || latest(sid,'scene_clip');
+  const preferred = currentPage === 'design' ? latest(sid,'scene_design') : latest(sid,'scene_av') || latest(sid,'scene_clip') || (state.video_mode === 'long' ? latest(sid,'scene_design') : undefined);
   if (!userHistory) selection = preferred ? preferred.stage + ':' + preferred.version : null;
   if (selection && !artifacts.some(a => a.stage + ':' + a.version === selection)) { selection = null; userHistory = false; }
   const artifact = artifacts.find(a => a.stage + ':' + a.version === selection);
@@ -289,7 +322,7 @@ function render() {
     const clip=latest(sid,'scene_clip');
     if(clip && state.stage!=='completed')button($('controls'),'Thiết kế lại cảnh theo quy trình mới',()=>action('feedback',{stage:'scene_clip',scene_id:sid,version:clip.version,sha256:clip.sha256,feedback:'Thiết kế lại cảnh theo quy trình storyboard và JSON v2: làm rõ ý trong lời dẫn đã duyệt, liên kết nhóm/điểm/đường/nhãn bằng quan hệ và tham số chung; giữ nguyên lời dẫn và thời lượng ước tính. Kiểm tra hình sau render trước khi đưa vào duyệt.'}),'primary').disabled=workflowBusy;
   }
-  renderSceneProgress(artifact); renderViewer(artifact); renderEditor(artifact); renderFeedback(artifact, artifacts); renderRevisions();
+  renderSceneProgress(artifact); renderViewer(artifact); renderSceneMedia(artifact); renderEditor(artifact); renderFeedback(artifact, artifacts); renderRevisions();
 }
 async function refresh() {
   if (refreshing) return;
@@ -316,7 +349,7 @@ async function refresh() {
     const authSignature = JSON.stringify([codexAuth,aiProvider]);
     const authChanged = authSignature !== codexAuthSignature; codexAuthSignature = authSignature;
     workflowBusy = tasks.some(t => ['working','queued','pausing'].includes(t.state)) || Boolean(codexAuth?.busy);
-    if (authChanged) renderCodexAccount();
+    if (authChanged || wasBusy !== workflowBusy) renderCodexAccount();
     if (!apiCompatible) notice(SERVER_UPDATE_MESSAGE, true);
     else if (codexAuth?.busy) notice(codexAuth.message);
     else if (workflowBusy) notice(state.stage === 'script' ? 'Đang nghiên cứu và viết kịch bản từ ý tưởng đã gửi…' : 'Đang xử lý cảnh. Bạn có thể tiếp tục xem và ghi chú.');

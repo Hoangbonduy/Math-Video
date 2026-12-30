@@ -121,7 +121,7 @@ def collect_frames(root, work, ref, metadata, frame_budget=180, *, extract_frame
 
 
 def _filter_transient_layout_issues(issues, min_duration_s=0.15):
-    """Separate short non-clipping layout transition blips from blocking issues."""
+    """Keep tolerated frame-zero visibility and brief layout blips nonblocking."""
     blocking_issues, transient_warnings = [], []
     span_re = re.compile(r't=(\d+(?:\.\d+)?)s\.\.(\d+(?:\.\d+)?)s')
     for item in issues:
@@ -130,6 +130,12 @@ def _filter_transient_layout_issues(issues, min_duration_s=0.15):
             continue
         problem = str(item.get('problem', '') or '')
         lower = problem.lower()
+        # User policy: this heuristic must never trigger an automatic repair.
+        # Retain it in warnings and preserve the original render telemetry.
+        if (item.get('category') == 'layout'
+                and problem.startswith('Frame 0 has hidden hero/subject objects')):
+            transient_warnings.append(item)
+            continue
         if item.get('category') == 'layout' and 'clipped' not in lower and 'overflow' not in lower:
             duration = None
             match = span_re.search(problem)

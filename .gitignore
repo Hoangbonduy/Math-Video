@@ -9,5 +9,18 @@ remotion/.jobs/
 remotion/build/
 remotion/out/
 /.remotion/
-/tests/
-/remotion/
+
+# Checked-in renderer source and long-form regression coverage.
+/remotion/*
+!/remotion/package.json
+!/remotion/package-lock.json
+!/remotion/tsconfig.json
+!/remotion/*.mjs
+!/remotion/src/
+!/remotion/src/**
+/tests/*
+!/tests/__init__.py
+!/tests/test_long_form.py
+!/tests/test_media_selection.py
+!/tests/test_long_form_export.py
+!/tests/test_website_video.py

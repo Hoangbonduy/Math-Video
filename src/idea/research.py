@@ -18,10 +18,23 @@ from src.shared.ai_utils import response_text
 
 MAX_BYTES = 2_000_000
 MAX_TEXT = 20_000
+MIN_TEXT = 200
 MAX_SOURCES = 2
 _WIKIPEDIA_ENDPOINTS = (
     ("https://en.wikipedia.org/w/api.php", "https://en.wikipedia.org/wiki/"),
     ("https://vi.wikipedia.org/w/api.php", "https://vi.wikipedia.org/wiki/"),
+)
+_CHALLENGE_MARKERS = (
+    "captcha",
+    "recaptcha",
+    "unusual traffic",
+    "verify you are human",
+    "are you a robot",
+    "not a robot",
+    "automated requests",
+    "robot check",
+    "security check",
+    "access denied",
 )
 
 
@@ -72,6 +85,19 @@ def _public_target(url):
         raise WorkflowError("SOURCE_URL_REJECTED", str(exc)) from None
 
 
+def _challenge_page(title, text):
+    """Identify access/interstitial pages before they can become evidence."""
+    haystack = f"{title}\n{text[:4_000]}".lower()
+    return any(marker in haystack for marker in _CHALLENGE_MARKERS)
+
+
+def _gateway_page(url, title):
+    """Reject a proxy/interstitial that names only the requested host."""
+    host = (urlsplit(url).hostname or "").lower().removeprefix("www.")
+    normalized_title = title.lower().strip().removeprefix("www.").rstrip("/")
+    return bool(host) and normalized_title == host
+
+
 def fetch_html(url):
     original = url
     for _ in range(4):
@@ -90,7 +116,7 @@ def fetch_html(url):
                     raise WorkflowError("SOURCE_FETCH_FAILED", "Redirect has no location")
                 url = urljoin(url, location)
                 continue
-            if response.status != 200:
+            if not 200 <= response.status < 300:
                 raise WorkflowError("SOURCE_FETCH_FAILED", f"Source returned HTTP {response.status}")
             content_type = response.getheader("Content-Type", "").lower()
             if not any(kind in content_type for kind in ("text/html", "application/xhtml+xml")):
@@ -104,9 +130,12 @@ def fetch_html(url):
             parser.feed(raw.decode(encoding, errors="replace"))
             full_text = " ".join(" ".join(parser.parts).split())
             text = full_text[:MAX_TEXT]
-            if len(text) < 200:
+            title = " ".join(" ".join(parser.title).split())
+            if _challenge_page(title, full_text) or _gateway_page(url, title):
+                raise WorkflowError("SOURCE_BLOCKED", "Source returned an anti-bot or access-challenge page")
+            if len(text) < MIN_TEXT:
                 raise WorkflowError("SOURCE_EMPTY", "Too little readable HTML text")
-            return dict(url=original, final_url=url, title=" ".join(" ".join(parser.title).split()),
+            return dict(url=original, final_url=url, title=title,
                         text=text, sha256=hashlib.sha256(text.encode()).hexdigest(),
                         raw_sha256=hashlib.sha256(raw).hexdigest(), truncated=len(full_text) > MAX_TEXT,
                         retrieved_at=datetime.now(timezone.utc).isoformat(), status="success")
@@ -192,6 +221,38 @@ def _wiki_queries_and_keywords(topic):
     return queries[:3], keywords
 
 
+def _brief_research_hints(brief):
+    """Return compact, named concepts from the user's requirements for fallback search."""
+    if not isinstance(brief, dict):
+        return []
+    requirements = brief.get("requirements")
+    if not isinstance(requirements, str):
+        return []
+    hints = []
+    for match in re.finditer(r"\b[A-Z][A-Za-z-]+(?:\s+[A-Z][A-Za-z-]+){1,3}\b", requirements):
+        hint = match.group(0).strip()
+        if hint not in hints:
+            hints.append(hint)
+    return hints[:3]
+
+
+def _wiki_query_options(topic, brief):
+    """Prefer named concepts in the brief before broad natural-language titles."""
+    options = []
+    for hint in _brief_research_hints(brief):
+        hint_queries, hint_keywords = _wiki_queries_and_keywords(hint)
+        for query in hint_queries:
+            item = (query, hint_keywords)
+            if item not in options:
+                options.append(item)
+    queries, keywords = _wiki_queries_and_keywords(topic if isinstance(topic, str) else "")
+    for query in queries:
+        item = (query, keywords)
+        if item not in options:
+            options.append(item)
+    return options[:4]
+
+
 def _is_wiki_relevant(title, text, keywords):
     if not keywords:
         return True
@@ -203,13 +264,14 @@ def _is_wiki_relevant(title, text, keywords):
 
 def search_wikipedia(topic, brief=None, *, max_sources=MAX_SOURCES, timeout=5):
     """Fetch bounded, topic-relevant Wikipedia plain-text extracts via Action API without LLM tokens."""
-    queries, keywords = _wiki_queries_and_keywords(topic if isinstance(topic, str) else "")
-    if not queries or max_sources <= 0:
+    query_options = _wiki_query_options(topic, brief)
+    if not query_options or max_sources <= 0:
         return []
-    has_vi = bool(re.search(r"[^\x00-\x7f]", topic or ""))
-    endpoints = (_WIKIPEDIA_ENDPOINTS[1], _WIKIPEDIA_ENDPOINTS[0]) if has_vi else _WIKIPEDIA_ENDPOINTS
+    # English Wikipedia is broader for scientific named concepts; Vietnamese remains
+    # the fallback for local-language topics with no English match.
+    endpoints = _WIKIPEDIA_ENDPOINTS
     for api_url, wiki_base in endpoints:
-        for query in queries:
+        for query, keywords in query_options:
             try:
                 search_data = _wiki_get_json(
                     api_url,
@@ -220,25 +282,32 @@ def search_wikipedia(topic, brief=None, *, max_sources=MAX_SOURCES, timeout=5):
                 titles = [item["title"] for item in hits[:3] if isinstance(item, dict) and item.get("title")]
                 if not titles:
                     continue
-                extract_data = _wiki_get_json(
-                    api_url,
-                    dict(
-                        action="query",
-                        prop="extracts|info",
-                        inprop="url",
-                        explaintext=1,
-                        exchars=4000,
-                        redirects=1,
-                        titles="|".join(titles),
-                        format="json",
-                        utf8=1,
-                    ),
-                    timeout,
-                )
+                pages = {}
+                # Wikimedia's extracts module returns only one whole-article extract per
+                # request, even when several titles and exlimit are supplied. Fetch each
+                # candidate separately so a broad first hit cannot hide a relevant one.
+                for title in titles:
+                    extract_data = _wiki_get_json(
+                        api_url,
+                        dict(
+                            action="query",
+                            prop="extracts|info",
+                            inprop="url",
+                            explaintext=1,
+                            exchars=1200,
+                            redirects=1,
+                            titles=title,
+                            format="json",
+                            utf8=1,
+                        ),
+                        timeout,
+                    )
+                    extracted_pages = extract_data.get("query", {}).get("pages", {})
+                    if isinstance(extracted_pages, dict):
+                        pages.update(extracted_pages)
             except (OSError, URLError, http.client.HTTPException, ValueError, TypeError, KeyError, TimeoutError):
-                return []
-            pages = extract_data.get("query", {}).get("pages", {})
-            if not isinstance(pages, dict):
+                continue
+            if not pages:
                 continue
             by_title = {
                 page.get("title"): page

@@ -30,20 +30,25 @@ def _get(url, limit):
 
 
 def search(query):
-    params=dict(action='query',format='json',generator='search',gsrsearch=query,gsrnamespace=6,gsrlimit=10,
+    selector = dict(titles=query) if query.startswith('File:') else dict(
+        generator='search', gsrsearch=query, gsrnamespace=6, gsrlimit=10)
+    params=dict(action='query',format='json',**selector,
                 prop='imageinfo|templates',tllimit=50,iiprop='url|extmetadata|mime|size|sha1',iiextmetadatalanguage='en')
     result=json.loads(_get(API+'?'+urllib.parse.urlencode(params),2_000_000))
     return list(result.get('query',{}).get('pages',{}).values())[:10]
 
 
-def license_evidence(page):
+def license_evidence(page, *, allow_deed_url=False):
     info=(page.get('imageinfo') or [{}])[0]
     metadata=info.get('extmetadata',{})
     def val(name): return metadata.get(name,{}).get('value','')
     short=val('LicenseShortName').strip().lower()
     url=val('LicenseUrl').strip()
-    cc0=short in ('cc0','cc0 1.0','cc0 1.0 universal') and url.rstrip('/') in (
-        'https://creativecommons.org/publicdomain/zero/1.0','http://creativecommons.org/publicdomain/zero/1.0')
+    cc0_urls = {'https://creativecommons.org/publicdomain/zero/1.0',
+                'http://creativecommons.org/publicdomain/zero/1.0'}
+    if allow_deed_url:
+        cc0_urls |= {base + '/deed.en' for base in cc0_urls}
+    cc0=short in ('cc0','cc0 1.0','cc0 1.0 universal') and url.rstrip('/') in cc0_urls
     # Require the file copyright-status metadata, not the Commons metadata license.
     release_templates={t.get('title','').lower() for t in page.get('templates',[])}
     public=(short=='public domain' and val('Copyrighted')=='False' and bool(val('UsageTerms'))
@@ -55,7 +60,7 @@ def license_evidence(page):
                 source_page=info.get('descriptionurl'),download_url=info.get('url'),page_id=page.get('pageid'))
 
 
-def collect(root, directory, queries):
+def collect(root, directory, queries, *, allow_deed_url=False):
     """Each search and download outcome is persisted; restart does not re-query."""
     from PIL import Image
     assets=[]; failures=[]
@@ -72,7 +77,7 @@ def collect(root, directory, queries):
             if attempt.exists(): record=store.read_json(attempt)
             else:
                 try:
-                    evidence=license_evidence(page)
+                    evidence=license_evidence(page, allow_deed_url=True) if allow_deed_url else license_evidence(page)
                     raw=_get(evidence['download_url'],10_000_000)
                     with Image.open(io.BytesIO(raw)) as image:
                         if image.format not in ('JPEG','PNG') or image.width*image.height>20_000_000:

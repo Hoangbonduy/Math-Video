@@ -169,7 +169,7 @@ class Handler(BaseHTTPRequestHandler):
             state=wf.get_status(self.server.root)
             from src.idea.service import default_values
             from src.idea.visuals import project_visual_readiness
-            state['idea_defaults']=default_values()
+            state['idea_defaults']=default_values(state['video_mode'])
             state['scene_trial_mode']=self.server.scene_trial
             from src.scene_design.scene_drafts import current, failed_renders
             state['scene_drafts']=current(self.server.root)
@@ -182,8 +182,8 @@ class Handler(BaseHTTPRequestHandler):
             state['continuous_preview']={}
             state['music']={}
             with self.server.jobs_lock: tasks=dict(self.server.jobs)
-            from src.shared.ai_config import get_model
-            self.send_json(200,dict(project=state,token=self.server.token,tasks=tasks,api_version=API_VERSION,codex_auth=self.server.codex_auth.snapshot(),ai_provider=dict(backend=state['ai_backend'],model=get_model()),capabilities=['script_history','new_generation','remotion_design','continuous_preview','scene_design_v2','codex_auth','ai_provider','scene_pause'])); return
+            from src.shared.ai_config import get_model, model_settings
+            self.send_json(200,dict(project=state,token=self.server.token,tasks=tasks,api_version=API_VERSION,codex_auth=self.server.codex_auth.snapshot(),ai_provider=dict(backend=state['ai_backend'],**model_settings()),capabilities=['script_history','new_generation','remotion_design','continuous_preview','scene_design_v2','codex_auth','ai_provider','scene_pause'])); return
         if url.path=='/api/script-history':
             from src.script_history.service import history, detail
             try:
@@ -240,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
             for name,component in artifact.get('bundle',{}).items():
                 if name=='scene_config.json': config=read(component['path'])
         return dict(script=content.get('script',{}),brief=state.get('brief') or content.get('brief',{}),
-                    sources=research.get('sources',[]),
+                    sources=research.get('sources',[]), scene_media=content.get('scene_media',{}),
                     duration_estimate=content.get('duration_estimate',{}),
                     judge=content.get('judge') or script.get('judge') or {},
                     designs=designs,
@@ -299,6 +299,13 @@ class Handler(BaseHTTPRequestHandler):
             data=json.loads(self.rfile.read(length))
             request_id=data.get('request_id')
             if not isinstance(request_id,str) or not 1<=len(request_id)<=100: raise WorkflowError('INVALID_INPUT','Request ID is required')
+            if self.path=='/api/ai-models':
+                with self.server.jobs_lock:
+                    if any(t['state'] in ('queued','working','pausing') for t in self.server.jobs.values()) or self.server.codex_auth.busy:
+                        raise WorkflowError('JOB_BUSY','Chờ tác vụ hoàn tất trước khi đổi model.')
+                    from src.shared.ai_config import set_model_settings
+                    result=set_model_settings(data.get('settings'))
+                self.send_json(200,result); return
             if self.path=='/api/ai-provider':
                 with self.server.jobs_lock:
                     if any(t['state'] in ('queued','working','pausing') for t in self.server.jobs.values()) or self.server.codex_auth.busy:
@@ -317,7 +324,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200,result); return
             if self.server.codex_auth.busy and self.path!='/api/idea-draft':
                 raise WorkflowError('CODEX_AUTH_BUSY','Hoàn tất hoặc hủy đăng nhập Codex trước khi chạy tác vụ.')
-            allowed={'/api/idea-draft','/api/script-edit','/api/start','/api/feedback','/api/approve','/api/continue','/api/script-delete','/api/design-preview','/api/render-saved','/api/pause-scene','/api/failed-scene-feedback','/api/export-video','/api/export-video-no-music','/api/export-voice-sample'}
+            allowed={'/api/idea-draft','/api/script-edit','/api/start','/api/feedback','/api/approve','/api/continue','/api/script-delete','/api/design-preview','/api/render-saved','/api/pause-scene','/api/failed-scene-feedback','/api/export-video','/api/export-video-no-music','/api/export-voice-sample','/api/scene-media','/api/import-world-model','/api/render-world-model-offline'}
             if self.path not in allowed or data.get('revision_id'):
                 raise WorkflowError('NOT_AVAILABLE','Chức năng này chưa được kết nối trong bản v2.')
             if self.path in ('/api/feedback','/api/approve') and data.get('stage') not in ('script','scene_design','scene_clip'):
@@ -359,6 +366,28 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.enqueue('export-video',lambda:video_export.generate_no_music(root,rate))
                 else:
                     self.server.enqueue('export-voice-sample',lambda:video_export.sample(root,rate))
+            elif self.path=='/api/import-world-model':
+                from src.idea.long_form import import_world_model
+                with self.server.jobs_lock:
+                    if any(t['state'] in ('queued','working','pausing') for t in self.server.jobs.values()):
+                        raise WorkflowError('JOB_BUSY','Chờ tác vụ đang chạy hoàn tất trước khi nhập kịch bản.')
+                    import_world_model(root)
+            elif self.path=='/api/render-world-model-offline':
+                from src.scene_design.editorial_scene import generate_world_model
+                self.server.enqueue('world-model-offline', lambda:generate_world_model(root))
+            elif self.path=='/api/scene-media':
+                from src.scene_design.media_scene import set_directive
+                with self.server.jobs_lock:
+                    if any(t['state'] in ('queued','working','pausing') for t in self.server.jobs.values()):
+                        raise WorkflowError('JOB_BUSY','Chờ tác vụ đang chạy hoàn tất trước khi thay tư liệu.')
+                    set_directive(root, sid, data.get('directive'))
+                    script = next((a for a in reversed(state['artifacts'])
+                                   if a['stage'] == 'script' and not a.get('invalidated')), None)
+                    if script and script.get('origin') == 'editorial_import':
+                        from src.scene_design.editorial_scene import generate_world_model
+                        self.server.enqueue('world-model-offline', lambda:generate_world_model(root))
+                    else:
+                        self.server.continue_scenes(sid)
             elif self.path=='/api/idea-draft':
                 from src.idea.service import save_draft
                 save_draft(root,data['idea'])
@@ -422,7 +451,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.server.enqueue(r['id'],lambda:rev.resume_revision(root,r['id']))
             elif self.path=='/api/approve':
                 result=record_review(root,data['stage'],version,'approve',scene_id=sid,read_seconds=data.get('read_seconds'),expected_sha256=checksum,expected_preview_sha256=data.get('preview_sha256'),include_state=False)
-                if data['stage']=='script':
+                if data['stage']=='script' and wf.get_status(root)['video_mode'] != 'long':
                     self.server.enqueue('workflow',lambda:wf.run_workflow(
                         root,ai=True,auto_continue=True,scene_trial=self.server.scene_trial))
             elif self.path=='/api/scope':

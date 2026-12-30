@@ -40,10 +40,10 @@ function renderIdea() {
   const content = el('section', undefined, form, 'card idea-card');
   el('h2', 'Nội dung video', content);
   field(content, 'Chủ đề video', 'textarea', draft.topic ?? state.topic, 'topic').required = true;
-  const defaultGoal = '6. Câu chốt: Đăng ký kênh Axiora để biết thêm chi tiết.';
+  const defaultGoal = '';
   const goal = field(content, 'Ý tưởng kịch bản', 'textarea', draft.goal ?? context.script?.main_idea ?? defaultGoal, 'goal');
   goal.className = 'tall';
-  goal.placeholder = 'Viết các ý theo thứ tự, mỗi dòng một ý. Dòng 5 và 6 tùy chọn độc lập; giữ số thứ tự khi bỏ dòng:\n1. Mở đầu: Người xem thấy hoặc nghe gì đầu tiên? Có thể là một câu hỏi, một hành động hoặc hình ảnh kết quả.\n2. Bối cảnh: Người xem cần biết gì để theo kịp video?\n3. Triển khai: Thể hiện 1–3 ý hoặc bước chính dẫn đến kết quả.\n4. Kết quả: Cho thấy lời giải, thành phẩm, kết cục hoặc điều người xem có thể áp dụng.\n5. Câu hỏi cuối (tùy chọn): Thêm khi có câu hỏi tiếp nối tự nhiên với nội dung.\n6. Câu chốt (tùy chọn): Đăng ký kênh Axiora để biết thêm chi tiết.';
+  goal.placeholder = 'Viết các ý theo thứ tự, mỗi dòng một ý. Dòng 5 và 6 tùy chọn độc lập; giữ số thứ tự khi bỏ dòng:\n1. Mở đầu: Người xem thấy hoặc nghe gì đầu tiên? Có thể là một câu hỏi, một hành động hoặc hình ảnh kết quả.\n2. Bối cảnh: Người xem cần biết gì để theo kịp video?\n3. Triển khai: Thể hiện 1–3 ý hoặc bước chính dẫn đến kết quả.\n4. Kết quả: Cho thấy lời giải, thành phẩm, kết cục hoặc điều người xem có thể áp dụng.\n5. Câu hỏi cuối (tùy chọn): Thêm khi có câu hỏi tiếp nối tự nhiên với nội dung.\n6. Câu chốt (tùy chọn): Chỉ điền nếu cần một thông điệp riêng.';
   const goalGuide = el('small', undefined, goal.parentElement, 'field-guide');
   el('span', 'Khung 6 dòng (dòng 5 và 6 tùy chọn độc lập; giữ số thứ tự khi bỏ dòng):', goalGuide);
   const goalList = el('ol', undefined, goalGuide);
@@ -53,7 +53,7 @@ function renderIdea() {
     ['Triển khai', 'Thể hiện 1–3 ý hoặc bước chính dẫn đến kết quả.'],
     ['Kết quả', 'Cho thấy lời giải, thành phẩm, kết cục hoặc điều người xem có thể áp dụng.'],
     ['Câu hỏi cuối · tùy chọn', 'Thêm khi có câu hỏi tiếp nối tự nhiên với nội dung.'],
-    ['Câu chốt · tùy chọn', 'Điền sẵn cho Axiora: “Đăng ký kênh Axiora để biết thêm chi tiết.”'],
+    ['Câu chốt · tùy chọn', 'Để trống để kết ở kết quả hoặc câu hỏi. Chỉ thêm lời kêu gọi khi cần.'],
   ]) {
     const item = el('li', undefined, goalList);
     el('strong', labelText + ': ', item);
@@ -62,22 +62,26 @@ function renderIdea() {
   const direction = el('section', undefined, form, 'card idea-card');
   el('h2', 'Cấu hình video', direction);
   field(direction, 'Người xem', 'input', draft.audience ?? brief.audience, 'audience');
-  const duration = field(direction, 'Độ dài dự kiến', 'input', draft.duration ?? (brief.min_seconds ? brief.min_seconds + '–' + brief.max_seconds + ' giây' : '30–60 giây'), 'duration');
-  duration.required = true; duration.placeholder = '25–60 giây';
-  el('small', 'Thời lượng video trong 25–60 giây, gồm lời đọc và nhịp nghỉ xem hình Remotion; ví dụ 25–35 giây.', duration.parentElement);
+  const duration = field(direction, 'Độ dài dự kiến', 'input', draft.duration ?? (brief.min_seconds ? brief.min_seconds + '–' + brief.max_seconds + ' giây' : (state.video_mode === 'long' ? '480–720 giây' : '25–30 giây')), 'duration');
+  const longForm = state.video_mode === 'long';
+  duration.required = true; duration.placeholder = longForm ? '480–720 giây' : '25–60 giây';
+  el('small', longForm ? '8–12 phút, mục tiêu 10 phút, gồm lời đọc và nhịp nghỉ.' : 'Thời lượng video trong 25–60 giây, gồm lời đọc và nhịp nghỉ xem hình Remotion; khuyến nghị 25–30 giây.', duration.parentElement);
   const expression = field(direction, 'Cách thể hiện', 'select', '', 'expression');
   for (const value of ['Hình minh họa + hoạt họa + đồ thị', 'Hoạt họa + lời dẫn', 'Đồ thị & mô hình toán']) { const option = el('option', value, expression); option.value = value; }
   expression.value = draft.expression || expression.options[0].value;
   const formats = el('fieldset', undefined, direction); formats.className = 'format-choices';
   el('legend', 'Phiên bản chính', formats);
   for (const [value, text] of [['landscape', 'YouTube · video ngang'], ['portrait', 'Facebook · video dọc']]) {
-    const choice = el('label', undefined, formats, 'radio-choice'); const radio = el('input', undefined, choice); radio.type = 'radio'; radio.name = 'format'; radio.value = value; radio.checked = (draft.format || (context.render?.resolution?.[0] < context.render?.resolution?.[1] ? 'portrait' : 'landscape')) === value; el('span', text, choice);
+    if (longForm && value === 'portrait') continue;
+    const choice = el('label', undefined, formats, 'radio-choice'); const radio = el('input', undefined, choice); radio.type = 'radio'; radio.name = 'format'; radio.value = value; radio.checked = longForm || (draft.format || (context.render?.resolution?.[0] < context.render?.resolution?.[1] ? 'portrait' : 'landscape')) === value; el('span', text, choice);
   }
   el('small', 'Bước kịch bản chỉ chốt lời đọc và ý đồ ngắn gọn từng cảnh; cách dựng Remotion chi tiết do bước Thiết kế cảnh tự bố trí.', direction);
   const bottom = el('div', undefined, $('idea-page'), 'idea-bottom');
   el('small', 'Nhập ý tưởng rồi tạo kịch bản. Sau khi duyệt, mở Thiết kế cảnh để tạo và kiểm tra cảnh đầu tiên. Mỗi lần tạo sẽ lưu một phiên bản riêng.', bottom);
   const start = button(bottom, state.artifacts.some(a => a.stage === 'script') ? 'Tạo kịch bản mới từ ý tưởng →' : 'Tạo kịch bản từ ý tưởng →', startIdea, 'primary');
   start.disabled = ideaBusy || workflowBusy || !apiCompatible;
+  if (longForm && !state.scene_ids.length) button(bottom, 'Nhập kịch bản World Model',
+    () => action('import-world-model', {})).disabled = workflowBusy;
   renderScript();
 }
 
@@ -132,8 +136,9 @@ function renderScript() {
   const review = reviewFor(artifact);
   el('p', 'Tạo xong: ' + dateTime(artifact.created_at) + ' · Đã lưu trên máy', panel, 'muted');
   const judge = context.judge || artifact.judge;
+  const judgeRatedDraft = judge?.applies_to === 'initial_draft';
   const judgeText = (judge && typeof judge.naturalness_score === 'number' && typeof judge.clarity_score === 'number')
-    ? (' · Tự nhiên ' + judge.naturalness_score + '% · Dễ hiểu ' + judge.clarity_score + '%') : '';
+    ? (' · ' + (judgeRatedDraft ? 'Bản nháp: ' : '') + 'Tự nhiên ' + judge.naturalness_score + '% · Dễ hiểu ' + judge.clarity_score + '%') : '';
   if (!scriptExpanded) {
     el('h3', context.script?.title || state.topic, panel);
     el('p', artifact.version + ' · ' + label(review?.status) + judgeText, panel, 'muted');
@@ -161,8 +166,13 @@ function renderScript() {
   el('p', artifact.version + (context.duration_estimate?.estimated_seconds ? ' · Ước tính ' + context.duration_estimate.estimated_seconds.toFixed(1) + ' giây' : '') + judgeText, panel, 'muted');
   if (judge && typeof judge.naturalness_score === 'number' && typeof judge.clarity_score === 'number') {
     const revNote = judge.revisions ? (' · sau ' + judge.revisions + ' lượt sửa') : '';
-    const scoreLine = 'Đánh giá người xem mới (' + (judge.model || 'gpt-6.1-sol') + '): Độ tự nhiên ' + judge.naturalness_score + '% · Độ dễ hiểu ' + judge.clarity_score + '%' + revNote;
+    const scoreLine = (judgeRatedDraft ? 'Judge chấm bản nháp trước khi Sol sửa (' : 'Đánh giá người xem mới (') + (judge.model || 'gpt-6.3-astra') + '): Độ tự nhiên ' + judge.naturalness_score + '% · Độ dễ hiểu ' + judge.clarity_score + '%' + revNote;
     el('p', scoreLine, panel, 'muted');
+    if (state.video_mode !== 'long' && judge.checks) {
+      const hook = judge.checks.find(c => c.rule === 'hook_and_pacing');
+      if (hook) el('p', 'Mở đầu và nhịp kể · ' + (hook.passed ? 'Đạt' : 'Chưa đạt') + ' — ' + hook.reason, panel, hook.passed ? 'muted' : 'preview-build-error');
+      if (!judgeRatedDraft && !judge.passed) el('p', 'Cần bạn xem lại trước khi duyệt. AI đã hết lượt sửa. ' + (judge.suggestions || ''), panel, 'preview-build-error');
+    }
     if (judge.summary) el('p', 'Nhận xét Judge: ' + judge.summary, panel, 'muted');
   }
   if (context.script?.title) el('h3', context.script.title, panel);
@@ -308,7 +318,7 @@ function renderScript() {
   }
   if (review?.status === 'pending') {
     const read = field(panel, 'Thời gian bạn đọc thử lời dẫn (giây)', 'input', '', 'read-seconds');
-    read.type = 'number'; read.min = String(context.brief?.min_seconds || 30); read.max = String(context.brief?.max_seconds || 60); read.step = '.1';
+    read.type = 'number'; read.min = String(context.brief?.min_seconds || (state.video_mode === 'long' ? 480 : 25)); read.max = String(context.brief?.max_seconds || (state.video_mode === 'long' ? 720 : 60)); read.step = '.1';
     const feedback = field(panel, 'Góp ý kịch bản', 'textarea', '', 'script-feedback');
     const key = 'script:' + artifact.version;
     const saved = feedbackDrafts.get(key) || {};
@@ -321,8 +331,8 @@ function renderScript() {
       await action('feedback', {stage:'script', version:artifact.version, sha256:artifact.sha256, feedback:feedback.value});
     }).disabled = workflowBusy;
     button(actions, 'Duyệt kịch bản →', async () => {
-      if (artifact.origin === 'ai' && (!read.value || !read.reportValidity())) { notice('Hãy đọc thử lời dẫn và nhập thời gian từ 30 đến 60 giây.', true); read.focus(); return; }
-      if (await action('approve', {stage:'script', version:artifact.version, sha256:artifact.sha256, ...(artifact.origin === 'ai' ? {read_seconds:Number(read.value)} : {})})) navigate('design');
+      if (['ai', 'editorial_import'].includes(artifact.origin) && (!read.value || !read.reportValidity())) { notice('Hãy đọc thử lời dẫn và nhập thời gian từ ' + read.min + ' đến ' + read.max + ' giây.', true); read.focus(); return; }
+      if (await action('approve', {stage:'script', version:artifact.version, sha256:artifact.sha256, ...(['ai', 'editorial_import'].includes(artifact.origin) ? {read_seconds:Number(read.value)} : {})})) navigate('design');
     }, 'primary').disabled = workflowBusy;
   } else {
     if (review?.feedback) el('p', review.feedback, panel);

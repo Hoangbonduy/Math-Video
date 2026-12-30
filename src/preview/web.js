@@ -149,8 +149,7 @@ function renderExport() {
   const parent = $('export-page');
   const info = state.video_export;
   const panel = el('section', undefined, parent, 'card revision-panel');
-  el('h2', 'Lời đọc · Microsoft Edge TTS', panel);
-  el('p', 'NamMinh · Giọng nam tiếng Việt', panel);
+  el('h2', info?.voice_label ? 'Lời đọc · ' + info.voice_label : 'Lời đọc', panel);
   if (!info) { el('p', 'Khởi động lại máy chủ để cập nhật chức năng xuất video.', panel); return; }
   const rate = field(panel, 'Tốc độ lời đọc', 'select', '', 'export-rate');
   if (exportRate === null) exportRate = info.rate || info.default_rate;
@@ -160,11 +159,11 @@ function renderExport() {
   }
   rate.value = exportRate; rate.onchange = () => { exportRate = rate.value; };
   rate.disabled = workflowBusy;
-  const sample = button(panel, 'Nghe thử giọng NamMinh', () => action('export-voice-sample', {rate:exportRate}));
+  const sample = button(panel, 'Nghe thử giọng đọc', () => action('export-voice-sample', {rate:exportRate}));
   sample.disabled = workflowBusy;
   if (info.sample) {
     const audio = el('audio', undefined, panel); audio.controls = true; audio.preload = 'none';
-    audio.src = media(info.sample.audio_path); audio.setAttribute('aria-label', 'Nghe thử giọng NamMinh');
+    audio.src = media(info.sample.audio_path); audio.setAttribute('aria-label', 'Nghe thử giọng đọc');
   }
   if (exportMusicProject !== state.project_id) {
     exportMusicProject = state.project_id;
@@ -202,8 +201,8 @@ function renderExport() {
   const out = el('section', undefined, parent, 'card revision-panel');
   el('h2', 'Xuất video MP4', out);
   const resolution = info.target_resolution || [];
-  el('p', info.scene_count + ' cảnh · ' + (resolution.length ? resolution.join(' × ') : 'Full HD') + ' · Giọng NamMinh', out, 'muted');
-  el('p', 'Ghép các thiết kế đã duyệt theo thứ tự kịch bản. Lời đọc được tạo riêng cho từng cảnh; nhịp hình được điều chỉnh theo thời lượng lời đọc đã xử lý.', out);
+  el('p', info.scene_count + ' cảnh · ' + (resolution.length ? resolution.join(' × ') : 'Full HD'), out, 'muted');
+  el('p', state.video_mode === 'long' ? 'Ghép cảnh đã duyệt theo lời đọc và xuất 1920 × 1080, 30 fps.' : 'Ghép các thiết kế đã duyệt theo thứ tự kịch bản. Lời đọc được tạo riêng cho từng cảnh; nhịp hình được điều chỉnh theo thời lượng lời đọc đã xử lý.', out);
   if (!info.ready) el('p', 'Cần duyệt đủ thiết kế trước khi xuất: ' + (info.missing || []).join(', '), out, 'feedback-help');
   const running = info.status === 'working' || (job && ['working', 'queued'].includes(job.state));
   const exportActions = el('div', undefined, out, 'actions');
@@ -218,26 +217,41 @@ function renderExport() {
   if (info.path) {
     el('p', info.music ? 'Nhạc trong bản xuất: ' + info.music.title : 'Bản xuất đang xem chưa có nhạc nền.', out, 'muted');
     if (exportMusic !== (info.music?.track_id || '')) el('p', 'Bài đã chọn chưa được áp dụng vào bản xuất này. Bấm Xuất lại video.', out, 'feedback-help');
-    if (info.stale) el('p', 'Bản xuất này dùng thiết kế cũ. Hãy xuất lại để lấy phiên bản hiện tại.', out, 'feedback-help');
+    if (info.stale) el('p', 'Bản xuất cần cập nhật. Hãy xuất lại để áp dụng thiết kế và giọng đọc hiện tại.', out, 'feedback-help');
     const video = el('video', undefined, out, 'continuous-video');
     video.controls = true; video.preload = 'metadata'; video.src = media(info.path);
-    video.setAttribute('aria-label', 'Video đã xuất với giọng NamMinh');
+    video.setAttribute('aria-label', 'Video đã xuất');
     const links = el('div', undefined, out, 'actions');
+    if (state.video_mode !== 'long') {
+      const loop = button(links, 'Kiểm tra nối vòng', async () => {
+        video.loop = !video.loop;
+        loop.textContent = video.loop ? 'Tắt lặp' : 'Kiểm tra nối vòng';
+        if (video.loop) {
+          video.currentTime = Math.max(0, (video.duration || info.duration) - 3);
+          await video.play();
+        }
+      });
+      el('small', 'Kiểm tra chữ trên phụ đề và chuyển động từ cuối về đầu.', out);
+    }
     downloadLink(links, 'Tải video MP4', info.path);
     downloadLink(links, 'Thông tin bản xuất', info.manifest_path);
+    if (info.credits_path) downloadLink(links, 'Ghi công để dán vào mô tả', info.credits_path);
+    if (info.sources_path) downloadLink(links, 'Danh sách nguồn tư liệu', info.sources_path);
     el('p', clock(info.duration) + ' · ' + info.voice + ' · ' + info.rate + (info.music ? ' · Nhạc: ' + info.music.title : ''), out, 'muted');
   }
   if (info.no_music?.path) {
     el('h3', 'Bản không có nhạc (TikTok)', out);
-    el('p', 'Giữ giọng đọc NamMinh và phụ đề, không nhạc nền để ghép nhạc trên TikTok.', out, 'muted');
-    if (info.no_music.stale) el('p', 'Bản không có nhạc này dùng thiết kế cũ. Hãy xuất lại để lấy phiên bản hiện tại.', out, 'feedback-help');
+    el('p', 'Có lời đọc và phụ đề để ghép nhạc trên TikTok.', out, 'muted');
+    if (info.no_music.stale) el('p', 'Bản không có nhạc cần cập nhật. Hãy xuất lại để áp dụng thiết kế và giọng đọc hiện tại.', out, 'feedback-help');
     const video = el('video', undefined, out, 'continuous-video');
     video.controls = true; video.preload = 'metadata'; video.src = media(info.no_music.path);
-    video.setAttribute('aria-label', 'Video không có nhạc nền với giọng NamMinh');
+    video.setAttribute('aria-label', 'Video không có nhạc nền');
     const links = el('div', undefined, out, 'actions');
     downloadLink(links, 'Tải bản không nhạc (TikTok)', info.no_music.path);
     downloadLink(links, 'Thông tin bản không nhạc', info.no_music.manifest_path);
     el('p', clock(info.no_music.duration) + ' · ' + info.no_music.voice + ' · ' + info.no_music.rate + ' · Không nhạc nền', out, 'muted');
   }
-  el('p', 'Edge TTS cần kết nối Internet. Các đoạn tiếng đã tạo được lưu để dùng lại khi xuất tiếp.', out, 'preview-help');
+  el('p', state.video_mode === 'long'
+    ? 'Edge TTS cần kết nối Internet. Các đoạn tiếng đã tạo được lưu để dùng lại khi xuất tiếp.'
+    : 'VieNeu-TTS tạo lời đọc trên máy. Các đoạn tiếng đã tạo được lưu để dùng lại khi xuất tiếp.', out, 'preview-help');
 }
