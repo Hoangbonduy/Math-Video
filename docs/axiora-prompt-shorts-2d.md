@@ -1,3 +1,5 @@
+> Tài liệu lịch sử cho bản dựng cũ. Short mới và lượt làm lại theo [quy chuẩn 2.5D](shorts-ivory.md).
+
 # Prompt tối ưu YouTube Shorts 2D cho Axiora
 
 Hãy chỉnh sửa kịch bản, lời thoại, âm thanh và bố cục Remotion của Short được cung cấp. Giữ phong cách minh họa 2D của Axiora, dùng tiếng Việt tự nhiên và giúp người chưa biết chủ đề vẫn hiểu được hiện tượng. Dựng trên khung dọc 1080 × 1920 ở 30 fps. Dùng các thông số dưới đây làm mặc định có thể điều chỉnh theo từng cảnh.

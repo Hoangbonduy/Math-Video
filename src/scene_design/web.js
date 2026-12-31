@@ -49,6 +49,11 @@ function renderSceneProgress(artifact) {
   const running=task && ['queued','working','pausing'].includes(task.state);
   const batchFailure=!job && sceneBatchFailure();
   const approved=reviewFor(artifact)?.status==='approved';
+  if(artifact?.blocking?.length){
+    for(const item of artifact.blocking)
+      el('p',item.time.toFixed(2)+' s · '+item.object_ids.join(', ')+' · '+item.problem,panel,'scene-error');
+    el('p','Cần sửa chuyển động trước khi duyệt.',panel);
+  }
   const paused=!approved && !running && (task?.state==='paused' || job?.status==='paused');
   const failed=!running && (artifact?.quality_passed===false || job?.quality_issues?.length || (!paused && (task?.state==='failed' || job?.status==='failed' || batchFailure)));
   const draft=state.scene_drafts?.[sid];
@@ -91,14 +96,14 @@ function renderSceneProgress(artifact) {
     if(draftReview?.criteria_total)el('p',draftReview.criteria_passed+'/'+draftReview.criteria_total+' tiêu chí storyboard đạt'+(job?.quality_issues?.length?' · Còn '+job.quality_issues.length+' lỗi cần sửa':'')+' · Bản nháp vẫn xem được bên dưới.',body);
     if(draft && !matchingDraft)el('p','Video và nhận xét của bản nháp trước thuộc lượt khác; các lỗi trên thuộc lượt tạo hiện tại.',body,'muted');
     const progressActions=el('div',undefined,body,'actions');
-    if(artifact && ['pending','changes_requested'].includes(reviewFor(artifact)?.status)){
+    if(artifact && !artifact.blocking?.length && ['pending','changes_requested'].includes(reviewFor(artifact)?.status)){
       button(progressActions,artifact.stage==='scene_design'?'Duyệt thiết kế':'Duyệt bản dựng',()=>action('approve',{stage:artifact.stage,scene_id:sid,version:artifact.version,sha256:artifact.sha256,preview_sha256:state.design_previews?.[sid+':'+artifact.version]?.sha256 || artifact.remotion_render?.sha256}),'primary');
     }
     button(progressActions,'Góp ý sửa thiết kế',focusFeedback,'text-button');
   }
   if(artifact && ['pending','changes_requested'].includes(reviewFor(artifact)?.status) && !$('controls').querySelector('.ctrl-approve-button')){
     const btn = button($('controls'),artifact.stage==='scene_design'?'Duyệt thiết kế':'Duyệt bản dựng',()=>action('approve',{stage:artifact.stage,scene_id:sid,version:artifact.version,sha256:artifact.sha256,preview_sha256:state.design_previews?.[sid+':'+artifact.version]?.sha256 || artifact.remotion_render?.sha256}),'primary ctrl-approve-button');
-    btn.disabled = workflowBusy;
+    btn.disabled = workflowBusy || Boolean(artifact.blocking?.length);
   }
   else if(ready && draft?.review?.status==='not_run')el('p','Dựng từ thiết kế đã lưu · Chưa đánh giá lại bằng AI · Không gọi thêm Codex.',body);
   else if(!ready){
@@ -159,9 +164,27 @@ function showDescription(artifact, parent) {
     catch (error) { pre.textContent = error.message; }
   });
 }
-function shortsReviewTools(parent, video, opening, narration) {
+function shortsReviewTools(parent, video, opening, narration, ivory) {
   const tools = el('div', undefined, parent, 'actions');
   tools.style.padding = '10px';
+  let overlay;
+  const silent = button(tools, 'Xem cả cảnh · tắt tiếng, ẩn phụ đề', async () => {
+    const muted = video.muted;
+    const shown = overlay && !overlay.hidden;
+    if (overlay) overlay.hidden = true;
+    silent.disabled = true;
+    video.currentTime = 0;
+    video.muted = true;
+    const restore = () => {
+      video.removeEventListener('pause', restore);
+      video.muted = muted;
+      if (shown) overlay.hidden = false;
+      silent.disabled = false;
+    };
+    video.addEventListener('pause', restore);
+    try { await video.play(); } catch { restore(); }
+  });
+  if (ivory) el('small', '2.5D · Kiểm tra hành động, hướng nhìn, thời điểm lộ đáp án và nhận diện nhân vật.', tools);
   if (opening) {
     button(tools, 'Xem 3 giây đầu · tắt tiếng', async () => {
       const muted = video.muted;
@@ -180,7 +203,7 @@ function shortsReviewTools(parent, video, opening, narration) {
     el('small', 'Khi tắt tiếng, bạn có nhận ra ngay tình huống, thấy hành động và muốn biết kết quả?', tools);
   }
   if (!narration) return;
-  const overlay = el('canvas', undefined, video.parentElement);
+  overlay = el('canvas', undefined, video.parentElement);
   overlay.width = 1080; overlay.height = 1920;
   overlay.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none';
   overlay.hidden = true;
@@ -201,7 +224,7 @@ function shortsReviewTools(parent, video, opening, narration) {
     const total = Math.ceil(lines.length / 2);
     const index = Math.min(total - 1, Math.floor((video.currentTime / video.duration || 0) * total));
     const pair = lines.slice(index * 2, index * 2 + 2);
-    ctx.lineWidth = 8; ctx.fillStyle = 'white';
+    ctx.lineWidth = 8; ctx.fillStyle = ivory ? '#10243E' : 'white'; ctx.strokeStyle = ivory ? '#F8F7F2' : 'black';
     pair.forEach((text, i) => {
       const y = 1548 - (pair.length - 1 - i) * 60;
       ctx.strokeText(text, 496, y); ctx.fillText(text, 496, y);
@@ -247,7 +270,7 @@ function renderViewer(artifact) {
   } else emptyViewer(canvas, currentPage === 'preview' ? 'Cảnh này chưa có bản dựng' : 'Cảnh này chưa có thiết kế', currentPage === 'preview' ? 'Duyệt thiết kế cảnh, sau đó chọn “Tạo / tiếp tục cảnh bằng Remotion” để dựng clip.' : 'Chọn “Tạo / tiếp tục cảnh bằng Remotion” để lập thiết kế từ kịch bản đã duyệt; preview được dựng tại máy từ JSON thiết kế.');
   const design = designFor(sid, artifact?.stage === 'scene_design' ? artifact.version : latest(sid, 'scene_design')?.version);
   const narration = design.narration || sceneData(sid).narration;
-  if (video && state.video_mode !== 'long') shortsReviewTools(viewer, video, sid === state.scene_ids[0], narration);
+  if (video && state.video_mode !== 'long') shortsReviewTools(viewer, video, sid === state.scene_ids[0], narration, motion?.shorts_style);
   if (narration) el('p', narration, viewer, 'scene-caption');
   const transport = el('div', undefined, viewer, 'transport');
   const play = button(transport, isClip ? '▶  Phát bản dựng' : '◇  Ảnh phác tĩnh', async () => { if (video.paused) { try { await video.play(); } catch { notice('Trình duyệt chưa phát được clip.', true); } } else video.pause(); });
@@ -415,7 +438,7 @@ function renderDesignQuality(artifact,parent) {
       if(responses.some(r=>!r.ok))throw Error('Không đọc được bằng chứng thiết kế.');
       const [story,quality]=await Promise.all(responses.map(r=>r.json()));content.replaceChildren();
       el('p',quality.summary || 'Đã qua kiểm tra',content);
-      el('small','Số vòng sửa: '+quality.repairs+' / 3 · Model đánh giá: '+quality.review_model,content);
+      el('small','Số vòng sửa: '+quality.repairs+' / '+quality.max_repairs+' · Model đánh giá: '+quality.review_model,content);
       for(const beat of story.beats){
         const row=el('article',undefined,content,'storyboard-beat');
         el('h3',clock(beat.start)+'–'+clock(beat.end)+' · '+beat.understand,row);

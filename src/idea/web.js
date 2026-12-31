@@ -71,7 +71,7 @@ function renderIdea() {
   expression.value = draft.expression || expression.options[0].value;
   const formats = el('fieldset', undefined, direction); formats.className = 'format-choices';
   el('legend', 'Phiên bản chính', formats);
-  for (const [value, text] of [['landscape', 'YouTube · video ngang'], ['portrait', 'Facebook · video dọc']]) {
+  for (const [value, text] of [['landscape', 'YouTube · video ngang'], ['portrait', 'Shorts · video dọc 9:16']]) {
     if (longForm && value === 'portrait') continue;
     const choice = el('label', undefined, formats, 'radio-choice'); const radio = el('input', undefined, choice); radio.type = 'radio'; radio.name = 'format'; radio.value = value; radio.checked = longForm || (draft.format || (context.render?.resolution?.[0] < context.render?.resolution?.[1] ? 'portrait' : 'landscape')) === value; el('span', text, choice);
   }
@@ -332,7 +332,7 @@ function renderScript() {
     }).disabled = workflowBusy;
     button(actions, 'Duyệt kịch bản →', async () => {
       if (['ai', 'editorial_import'].includes(artifact.origin) && (!read.value || !read.reportValidity())) { notice('Hãy đọc thử lời dẫn và nhập thời gian từ ' + read.min + ' đến ' + read.max + ' giây.', true); read.focus(); return; }
-      if (await action('approve', {stage:'script', version:artifact.version, sha256:artifact.sha256, ...(['ai', 'editorial_import'].includes(artifact.origin) ? {read_seconds:Number(read.value)} : {})})) navigate('design');
+      if (await action('approve', {stage:'script', version:artifact.version, sha256:artifact.sha256, ...(['ai', 'editorial_import'].includes(artifact.origin) ? {read_seconds:Number(read.value)} : {})})) navigate(state.video_mode==='long'?'design':'cast');
     }, 'primary').disabled = workflowBusy;
   } else {
     if (review?.feedback) el('p', review.feedback, panel);

@@ -146,7 +146,7 @@ def _time(seconds):
     return f'{hours}:{minutes:02}:{sec:02}.{centis:02}'
 
 
-def write(path, scenes, narration, resolution, *, landscape=False):
+def write(path, scenes, narration, resolution, *, landscape=False, ivory=False):
     width, height = int(resolution[0]), int(resolution[1])
     metrics = layout_metrics((width, height), landscape=landscape)
     font_size = metrics['font_size']
@@ -187,6 +187,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 lines.append(f"Dialogue: 0,{_time(start)},{_time(end)},Default,,0,0,0,,{text}\n")
         else:
             lines.append(f"Dialogue: 0,{_time(cue['start'])},{_time(cue['end'])},Default,,0,0,0,,{safe(cue['text'])}\n")
+    if ivory and not landscape:
+        # ASS encodes BGR. Match the active and reset colors as well as the base style.
+        header = header.replace('&H00FFFFFF,&H00FFFFFF,&H00000000,&H90000000',
+                                '&H003E2410,&H003E2410,&H00F2F7F8,&HCCF2F7F8')
+        lines = [line.replace('&H00D7FF&', '&H6B7900&').replace('&HFFFFFF&', '&H3E2410&')
+                 for line in lines]
     Path(path).write_text(header + ''.join(lines), encoding='utf-8')
     return entries
 

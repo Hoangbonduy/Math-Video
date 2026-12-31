@@ -39,6 +39,8 @@ class CodeRouter(FakeCodex):
             result=copy.deepcopy(self.plan or visual_plan())
             result.update(scene_id=context['scene']['scene_id'],narration=context['scene']['narration'],
                           duration=context['target_seconds'])
+            if 'framing' in props['beats']['items']['properties']:
+                result['beats'][0].update(framing='wide', transition='hold', reveal='none')
             result['beats'][0].update(narration_excerpt=result['narration'],end=result['duration'])
         elif 'source' in props:
             result=dict(source=self.sources[min(self.code_count,len(self.sources)-1)],requires_design_change=False,reason='')

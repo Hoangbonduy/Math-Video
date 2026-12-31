@@ -340,7 +340,7 @@ def _silence_intervals(log, duration):
     return silences
 
 
-def _speech_ranges(log, duration):
+def _speech_ranges(log, duration, *, pause_keep=PAUSE_KEEP):
     """Retain speech and short pauses; remove boundaries and shorten long gaps."""
     silences = _silence_intervals(log, duration)
     cursor, ranges = 0., []
@@ -353,8 +353,8 @@ def _speech_ranges(log, duration):
             if tail_end > cursor:
                 ranges.append((cursor, tail_end))
             cursor = duration
-        elif end - start >= PAUSE_THRESHOLD:
-            cut_start, cut_end = start + PAUSE_KEEP / 2, end - PAUSE_KEEP / 2
+        elif end - start >= max(PAUSE_THRESHOLD, pause_keep):
+            cut_start, cut_end = start + pause_keep / 2, end - pause_keep / 2
             if cut_start > cursor:
                 ranges.append((cursor, cut_start))
             cursor = cut_end
@@ -377,15 +377,17 @@ def _map_words(words, ranges):
     return result
 
 
-def _audio(root, text, rate, require_words=False, *, voice=VOICE):
+def _audio(root, text, rate, require_words=False, *, voice=VOICE, ivory=False):
     """Cache processed PCM separately from the provider audio."""
     root = Path(root); _rate(rate)
     if voice == SHORT_VOICE:
         raw, raw_duration = _vieneu_audio(root, text, rate)
     else:
         raw, raw_duration = _raw_audio(root, text, rate, require_words=require_words)
+    # Preserve short rhetorical pauses after the synthesizer has interpreted punctuation.
+    pause_keep = .45 if ivory and voice == SHORT_VOICE and re.search(r'[?…:!]|[.]\s', text) else PAUSE_KEEP
     key = _hash(dict(raw_sha256=store.digest(raw), version=AUDIO_VERSION, filter=SILENCE_FILTER,
-                     pause_threshold=PAUSE_THRESHOLD, pause_keep=PAUSE_KEEP, trailing_tail=TRAILING_TAIL))
+                     pause_threshold=PAUSE_THRESHOLD, pause_keep=pause_keep, trailing_tail=TRAILING_TAIL))
     path = root / 'exports' / 'audio' / (key + '.wav')
     meta = path.with_suffix('.json')
     if path.exists() and meta.exists():
@@ -400,7 +402,7 @@ def _audio(root, text, rate, require_words=False, *, voice=VOICE):
         # Detect on decoded PCM so MP3 encoder delay/padding cannot skew edges.
         log = _run([_tool('ffmpeg'), '-hide_banner', '-nostats', '-y', '-i', str(raw),
             '-af', SILENCE_FILTER, '-c:a', 'pcm_s16le', str(decoded)], include_stderr=True)
-        ranges = _speech_ranges(log, _duration(decoded))
+        ranges = _speech_ranges(log, _duration(decoded), pause_keep=pause_keep)
         if not ranges:
             raise WorkflowError('EXPORT_FAILED', 'Giọng đọc chỉ có khoảng lặng.')
         filters = [f'[0:a]atrim=start={start:.6f}:end={end:.6f},asetpts=PTS-STARTPTS[a{i}]'
@@ -430,8 +432,13 @@ def prepare_scene_audio(root, scene, fps=30, *, is_last=False):
     root = Path(root)
     project, _ = store.load(root)
     voice = VOICE if mode_of(project) == LONG else SHORT_VOICE
-    audio, duration = _audio(root, scene['narration'], DEFAULT_RATE, voice=voice)
-    return dict(audio_path=str(audio.relative_to(root)), sha256=store.digest(audio),
+    options = {'ivory': True} if project.get('shorts_style') else {}
+    audio, duration = _audio(root, scene['narration'], DEFAULT_RATE, voice=voice, **options)
+    cues = {}
+    if voice == SHORT_VOICE and project.get('shorts_style'):
+        words = store.read_json(audio.with_suffix('.json')).get('words', [])
+        cues['word_cues'] = [[w['text'],round(w['start'],3),round(w['end'],3)] for w in words]
+    return dict(**cues, audio_path=str(audio.relative_to(root)), sha256=store.digest(audio),
         voice=voice, rate=DEFAULT_RATE, audio_version=AUDIO_VERSION,
         audio_duration=duration, scene_gap=0 if is_last else SCENE_GAP,
         target_seconds=_scene_duration(duration, gap=0 if is_last else SCENE_GAP, fps=fps))
@@ -646,7 +653,11 @@ def _build_export(root, selection, designs, narration, config, rate, music_track
     key = _hash(dict(version=SEGMENT_VERSION, selection=selection, voice=voice, rate=rate, render=config['render']))
     directory = root / 'exports' / key
     directory.mkdir(parents=True, exist_ok=True)
+    ivory = not long_form and any((a.get('remotion_render') or {}).get('shorts_style') for a in designs)
     caption_version = [captions.LANDSCAPE_VERSION, 'wide-1'] if long_form else captions.VERSION
+    options = {'ivory': True} if ivory else {}
+    if ivory:
+        caption_version = [captions.VERSION, 'ivory-1']
     output_directory = directory / ('final_' + _hash(dict(
         version=VERSION, music=music_selection, captions=caption_version, sfx=sfx.SFX_VERSION)))
     output_directory.mkdir(parents=True, exist_ok=True)
@@ -666,7 +677,7 @@ def _build_export(root, selection, designs, narration, config, rate, music_track
             checkpoint()
             sid = artifact['scene_id']
             progress(f'Đo lời đọc · {sid}')
-            audio_inputs[sid] = _audio(root, narration[sid], rate, require_words=True, voice=voice)
+            audio_inputs[sid] = _audio(root, narration[sid], rate, require_words=True, voice=voice, **options)
         policy.require_duration(sum(_scene_duration(audio_inputs[a['scene_id']][1],
             SCENE_GAP if i < len(designs) - 1 else 0) for i, a in enumerate(designs)), 'Timeline theo giọng thật')
     scenes = []
@@ -674,7 +685,7 @@ def _build_export(root, selection, designs, narration, config, rate, music_track
         checkpoint()
         sid = artifact['scene_id']
         progress(f'Cảnh {index}/{len(designs)} · Tạo lời đọc')
-        audio, audio_duration = audio_inputs.get(sid) or _audio(root, narration[sid], rate, require_words=True, voice=voice)
+        audio, audio_duration = audio_inputs.get(sid) or _audio(root, narration[sid], rate, require_words=True, voice=voice, **options)
         segment_dir = directory
         if long_form:
             segment_key = _hash(dict(version=SEGMENT_VERSION, sid=sid, design=artifact['sha256'],
@@ -713,7 +724,7 @@ def _build_export(root, selection, designs, narration, config, rate, music_track
     temporary = output_directory / 'video.partial.mp4'
     caption_path = output_directory / 'captions.ass'
     resolution = _resolution(root / scenes[0]['path'])
-    caption_cues = captions.write(caption_path, scenes, narration, resolution, **({'landscape': True} if long_form else {}))
+    caption_cues = captions.write(caption_path, scenes, narration, resolution, **({'landscape': True} if long_form else {'ivory': True} if ivory else {}))
     total_duration = sum(s['duration'] for s in scenes)
     sfx_path = output_directory / 'opening_accent.wav'
     sfx.render_opening_accent(sfx_path, _tool('ffmpeg'))

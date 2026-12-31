@@ -13,7 +13,7 @@ from src.shared import workflow as wf
 from src.shared import _workflow_store as store
 from src.shared._workflow_store import WorkflowError
 from src.shared.review import record_review
-from src.scene_design import scene_revision as rev
+from src.scene_design import scene_revision as rev, registry
 from src.shared.env import load_local_env
 
 API_VERSION = 1
@@ -212,6 +212,9 @@ class Handler(BaseHTTPRequestHandler):
             self._file(target); return
         web=Path(__file__).with_name('review_web')
         files={'/':web/'index.html','/app.js':web/'app.js','/style.css':web/'style.css'}
+        files['/motion.mjs']=registry.ENGINE/'motion.mjs'
+        files['/cast.css']=web/'cast.css'
+        files['/cast.js']=web/'cast.js'
         for feature in ('idea','scene_design','preview','script_history'):
             files['/'+feature+'/web.js']=Path(__file__).resolve().parents[1]/feature/'web.js'
         if url.path not in files: self.send_json(404,dict(error='Not found')); return
@@ -239,7 +242,10 @@ class Handler(BaseHTTPRequestHandler):
             if design: designs[artifact['scene_id']+':'+artifact['version']]=design
             for name,component in artifact.get('bundle',{}).items():
                 if name=='scene_config.json': config=read(component['path'])
-        return dict(script=content.get('script',{}),brief=state.get('brief') or content.get('brief',{}),
+        with store.locked_project(self.server.root) as root:
+            project,_=wf._load(root)
+            cast=registry.get(root,project)
+        return dict(cast=cast,script=content.get('script',{}),brief=state.get('brief') or content.get('brief',{}),
                     sources=research.get('sources',[]), scene_media=content.get('scene_media',{}),
                     duration_estimate=content.get('duration_estimate',{}),
                     judge=content.get('judge') or script.get('judge') or {},
@@ -324,6 +330,19 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200,result); return
             if self.server.codex_auth.busy and self.path!='/api/idea-draft':
                 raise WorkflowError('CODEX_AUTH_BUSY','Hoàn tất hoặc hủy đăng nhập Codex trước khi chạy tác vụ.')
+            if self.path=='/api/cast':
+                op=data.get('op')
+                if op=='generate':
+                    self.server.enqueue('cast',lambda:registry.generate(self.server.root,data))
+                elif op in ('edit','restore','lock','approve'):
+                    from src.shared.job_session import _job_lock
+                    with _job_lock(self.server.root):
+                        registry.update(self.server.root,data,op)
+                    if op=='approve':
+                        self.server.continue_scenes()
+                else:
+                    raise WorkflowError('INVALID_INPUT','Tác vụ mẫu không hợp lệ.')
+                self.send_json(200,dict(ok=True)); return
             allowed={'/api/idea-draft','/api/script-edit','/api/start','/api/feedback','/api/approve','/api/continue','/api/script-delete','/api/design-preview','/api/render-saved','/api/pause-scene','/api/failed-scene-feedback','/api/export-video','/api/export-video-no-music','/api/export-voice-sample','/api/scene-media','/api/import-world-model','/api/render-world-model-offline'}
             if self.path not in allowed or data.get('revision_id'):
                 raise WorkflowError('NOT_AVAILABLE','Chức năng này chưa được kết nối trong bản v2.')
@@ -337,6 +356,14 @@ class Handler(BaseHTTPRequestHandler):
             sid=data.get('scene_id')
             if state is not None and sid is not None and sid not in state['scene_ids']:
                 raise WorkflowError('SCENE_NOT_FOUND', 'Scene not found in this project.')
+            if state and state['stage']=='scene_design' and state['video_mode']!='long' and self.path in ('/api/continue','/api/feedback','/api/failed-scene-feedback') and not data.get('retry_uncertain') and not data.get('evidence_frame_budget'):
+                with store.locked_project(self.server.root) as root:
+                    project,_=wf._load(root)
+                    cast=registry.get(root,project)
+                if not cast or not cast['approved']:
+                    if not cast:
+                        self.server.enqueue('cast',lambda:registry.generate(self.server.root,data))
+                    self.send_json(200,dict(cast_required=True)); return
             if self.path=='/api/script-delete':
                 from src.script_history.service import delete
                 with self.server.jobs_lock:
@@ -452,8 +479,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path=='/api/approve':
                 result=record_review(root,data['stage'],version,'approve',scene_id=sid,read_seconds=data.get('read_seconds'),expected_sha256=checksum,expected_preview_sha256=data.get('preview_sha256'),include_state=False)
                 if data['stage']=='script' and wf.get_status(root)['video_mode'] != 'long':
-                    self.server.enqueue('workflow',lambda:wf.run_workflow(
-                        root,ai=True,auto_continue=True,scene_trial=self.server.scene_trial))
+                    self.server.enqueue('cast',lambda:registry.generate(root,data))
             elif self.path=='/api/scope':
                 rev.approve_scope(root,data['revision_id'],data['plan_sha256'],expected_round=data['round'])
                 self.server.enqueue(data['revision_id'],lambda:rev.resume_revision(root,data['revision_id']))

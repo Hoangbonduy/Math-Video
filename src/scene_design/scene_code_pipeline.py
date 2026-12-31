@@ -8,7 +8,8 @@ from src.shared._workflow_store import WorkflowError
 from src.shared import ai_config
 from src.shared.ai_utils import redact
 from src.scene_design import scene_contract as contract, scene_references, scene_theme, plan_validation
-from src.scene_design import scene_pipeline as legacy, scene_vision
+from src.scene_design import scene_pipeline as legacy, scene_vision, shorts, registry, scene_evidence
+import json
 from src.scene_design.scene_pipeline import _ask
 from src.scene_design.design import CODE_SCHEMA, validate_code
 
@@ -96,13 +97,12 @@ def _mode_instruction(context, short, long):
 
 
 SHORTS_VISUAL_RULES = (
-    'Keep important graphics at y=384..1152, labels inside x=55..783. Reserve y>1152 for captions and UI. '
+    'Keep important graphics at y=200..1050 centered near y=630, labels inside x=55..783. Reserve y>1152 for captions and UI. '
     'Opening scene only: make the contrast obvious on mute at frame 0. Start the action in frames 0..29, '
     'show a meaningful change or close-up in 30..59, then a surprising consequence in 60..89. '
     'Compress these beats for shorter openings. Never invent numbers or omit necessary conditions. '
-    'A spring alone does not count as action. Show a high-contrast 3-7 word title in 1-2 lines '
-    'inside x=55..783 y=160..352, >=56px, no caption duplication. Use HookTitle for one line or '
-    'tracked custom text for two lines. Hide by frame 90 without shifting layout. '
+    'A spring alone does not count as action. Omit opening titles, including legacy title hints in visual_intent. '
+    'Never reserve title space. Retain meaningful labels, citations and closing questions. '
 )
 
 CHARACTER_CONTINUITY_RULES = (
@@ -122,7 +122,8 @@ def _plan(session,context,index,previous,issues):
         'AXIORA RULES: '
         '(1) Frame-0 (Muc 3&8): If is_opening_scene, full subject/situation visible at frame 0 (opacity 1, no fade-in), HeroSpring 0.85->1.0 in frames 0..11. '
         + SHORTS_VISUAL_RULES +
-        '(3) Depth (Muc 5): StageBackground theme (math_logic, psychology_brain, everyday_physics), dotOpacity 0.14 (0.06/0 if dense), keep across scenes. '
+        (shorts.PLAN if context.get("visual_profile") else
+         '(3) Depth (Muc 5): StageBackground theme (math_logic, psychology_brain, everyday_physics), dotOpacity 0.14 (0.06/0 if dense), keep across scenes. ') +
         '(4) Focal (Muc 6): 2D vector style, fonts, layered depth/shadows; single subject ~45-65% width (405-585px); matching-scale comparisons, accent active detail only. '
         '(5) Pacing & Sim (Muc 10&11): Visual change every 45-75 frames after the hook; camera moves only to direct eyes; simulate cause-process-outcome in shared frame without fake numeric precision. '
         '(6) Citation (Muc 12): Verified study/model during mechanism explanation only (never premature/fabricated), CitationBadge (author, year, source) 60-90 frames in safe zone. '
@@ -130,14 +131,22 @@ def _plan(session,context,index,previous,issues):
         'Continue from previous_scene_in_video (objects, groups, visual_strategy, palette, scale); never bounce to script agent. '
         + CHARACTER_CONTINUITY_RULES +
         'Observable criteria; beat times are approximate milestones (not exact speech sync). '
-        'Declare semantic objects[].id and groups[].members (every member must exist in objects[].id), beats[].narration_excerpt (joined verbatim == narration), 1..16 APIs (StageBackground, HookTitle, HeroSpring, CitationBadge as needed) & valid recipe_ids; return best implementable construction (note uncertainty in visual_strategy). '
+        'Declare semantic objects[].id and groups[].members (every member must exist in objects[].id), beats[].narration_excerpt (joined verbatim == narration), 1..16 APIs (StageBackground, HeroSpring, CitationBadge as needed) & valid recipe_ids; return best implementable construction (note uncertainty in visual_strategy). '
         'Return compact single-line JSON (no indentation or extra whitespace) matching the supplied schema.',
         'Plan one wide Remotion scene, logically 1600x900 at 30 fps. Preserve scene_id, exact narration and '
         'duration. Keep text in x=80..1520 y=45..765. Change visual action or framing every 10–15 seconds. '
         'Plan observable cause and effect, retain relevant palette and style, use the same scale when comparing, '
         'and avoid invented numbers. Return sparse beat milestones with excerpts that reconstruct the exact '
         'narration and declare tracked objects and groups. Refer to verified sources during the relevant beat.')
-    result=_ask(session,f'v3_plan_{index}',instruction,plan_context,PLAN_SCHEMA)
+    if 'cast' in context:
+        instruction=instruction.replace(', HeroSpring 0.85->1.0 in frames 0..11','')
+        instruction+=' Use approved cast IDs. The rig draws all registered characters and props under the overlay. Plan their action, contact targets and state continuity explicitly.'
+    schema = PLAN_SCHEMA
+    if context.get('visual_profile'):
+        schema = shorts.planner_schema(PLAN_SCHEMA)
+    result=_ask(session,f'v3_plan_{index}',instruction,plan_context,schema)
+    if context.get('visual_profile'):
+        result = shorts.unpack(result, context, PLAN_SCHEMA)
     return plan_validation.prepare(result,context)
 
 
@@ -162,12 +171,13 @@ def _code(session,context,plan,references,index,previous,issues):
         'Write runnable React TSX exporting GeneratedScene. Import only react, remotion, ./kit. '
         'Use useCurrentFrame, useVideoConfig (fps only; never size to output width/height), interpolate, spring. No registerRoot/Composition. '
         'Fixed 900x1600 CSS px canvas (absolute coords or SVG viewBox). '
-        'Use ./kit (StageBackground, HookTitle, HeroSpring, CitationBadge, Text, Formula[tex], Panel) with id="..."; on custom SVG/HTML elements MUST use data-object-id="..." (NOT id="..."). '
+        'Use ./kit (StageBackground, HeroSpring, CitationBadge, Text, Formula[tex], Panel) with id="..."; on custom SVG/HTML elements MUST use data-object-id="..." (NOT id="..."). '
         'Animate math/physics geometry in CSS/SVG from shared parameters; inline graphics only (no images, audio, video, URLs, CSS animations, timers, random, fs, net, env). '
         'SHORTS RULES: '
         'Keep ALL text/formulas/CitationBadge inside x=55..783, y=160..1152 (>=117px right, >=448px bottom); Vietnamese primary text >=56px, annotations >=26px. '
         'Use flex column with gap >=20 or non-overlapping bounds so text never overlaps/clips. '
-        '<StageBackground id="stage_bg" theme="math_logic"|"psychology_brain"|"everyday_physics" dotOpacity={0.14} /> (0.06/0 if dense). '
+        + (shorts.CODE if context.get("visual_profile") else
+         '<StageBackground id="stage_bg" theme="math_logic"|"psychology_brain"|"everyday_physics" dotOpacity={0.14} /> (0.06/0 if dense). ') +
         'Frame-0 opacity: 1 (no fade-in); wrap hero in <HeroSpring id="hero"> (0.85->1.0 in 12 frames). '
         + SHORTS_VISUAL_RULES +
         'Single focal point (45-65% width or matching-scale panels, accent active detail, soft shadows); visual change every 45-75 frames after the hook; camera moves only to guide eyes; shared-frame simulation without fake precision. '
@@ -181,10 +191,20 @@ def _code(session,context,plan,references,index,previous,issues):
         'logical coordinates and keep text inside x=80..1520 y=45..765. Track each meaningful element with '
         'data-object-id or the kit id prop. Follow the timed visual plan. Never request URLs, files, images, '
         'audio, video, timers, randomness or browser credentials. Return compact JSON matching the schema.')
-    result=_ask(session,f'v3_code_{index}',instruction,code_context,CODE_SCHEMA)
-    contract.structure(result,CODE_SCHEMA,'remotion_code')
+    schema=CODE_SCHEMA
+    if 'cast' in context:
+        schema=registry.code_schema(schema)
+        instruction=instruction.replace('wrap hero in <HeroSpring id="hero"> (0.85->1.0 in 12 frames).','')+registry.MOTION
+    result=_ask(session,f'v3_code_{index}',instruction,code_context,schema)
+    contract.structure(result,schema,'remotion_code')
     # Even a requested design change can carry a useful implementation: validate/run it.
     source=result['source']
+    if context.get('visual_profile'):
+        shorts.validate_art(source)
+        source = source.removeprefix(shorts.MARKER)
+        if context.get('is_opening_scene') and any(tag in source for tag in ('<HookTitle','opening_title','hook_title')):
+            raise WorkflowError('INVALID_SCENE_CODE','Bỏ tiêu đề mở đầu và đưa hình lên cao.')
+        source = (registry.pack(context,result) if 'cast' in context else shorts.MARKER)+source
     return validate_helper_calls(validate_code(source,context['assets']['assets']),references)
 
 
@@ -233,6 +253,14 @@ def render_code(root,work,session,design,source,config):
         component_sha256=store.digest(Path(__file__).resolve().parents[2]/'remotion/src/kit.tsx'),
         canvas_sha256=store.digest(Path(__file__).resolve().parents[2]/'remotion/src'/canvas),
         theme_sha256=store.digest(Path(scene_theme.__file__)))
+    if 'clip' in design:
+        clip=design['clip']
+        ref['keyframes']=sorted({round(k['at']*(ref['video']['frame_count']-1)) for t in clip['tracks'] for k in t['keys']})
+        ref.update(shorts_library=registry.library_hash(),shorts_style=registry.STYLE,
+                   cast_hash=scene_evidence.fingerprint(design['clip']['assets']))
+    if source.startswith(shorts.MARKER):
+        ref['shorts_library'] = shorts.library_hash()
+        ref['shorts_style'] = shorts.STYLE
     store.atomic_write(path,dict(record,status='success',reference=ref))
     return ref
 
@@ -244,6 +272,15 @@ def evidence(root,work,ref,design,plan,*,frame_budget=180,extract_frames=True):
         root,work,ref,metadata,frame_budget,extract_frames=extract_frames)
     checks,render_checks=scene_evidence.build_checks(ref,metadata,design,spans,complete)
     video=metadata['video']
+    if design.get('visual_profile'):
+        issues = shorts.audit_preview(store.project_path(root, ref['path']), video['fps'])
+        if 'clip' in design:
+            blockers=registry.audit(design['clip'],design.get('previous_end'),video.get('layout_telemetry',{}).get('rig',[]),video['frame_count'])
+            checks['blocking']=blockers
+            issues+=blockers
+        checks['shorts_audit'] = issues
+        checks['issues'].extend(issues)
+        checks['passed'] = not checks['issues']
     # Duration mismatch is repair feedback, not grounds for hiding an existing video.
     if abs(video['duration_seconds']-design['duration'])>2/scene_theme.FPS+1e-6:
         checks['issues'].append(dict(category='timing',time=0,object_ids=[],
@@ -252,6 +289,8 @@ def evidence(root,work,ref,design,plan,*,frame_budget=180,extract_frames=True):
         checks['passed']=False
     strategy=('Consecutive distinct encoded states, with first/last frames and identical holds compressed'
               if extract_frames else 'Frame extraction skipped (visual_review disabled)')
+    if 'clip' in design:
+        strategy='Key poses and distributed encoded samples, including first and last frames'
     manifest=dict(frames=frames,contact_sheets=contact_sheets,
         video_sha256=ref['sha256'],scene_id=design['scene_id'],render_version=ref['version'],
         encoded_visual_states=spans,source_kind='preview',
@@ -274,7 +313,9 @@ def _publish(root,directory,session,work,design,plan,assets,ref,review):
     paths=[p for p in directory.rglob('*') if p.is_file() and p.suffix in ('.json','.png','.jpg','.tsx')
            and p.name not in ('job.json','quality.json')]
     paths += [root/ref[k] for k in ('path','code_path','log_path','metadata_path')]
-    quality=dict(passed=review['passed'],human_approval_required=True,pipeline_version=VERSION,
+    blockers=store.read_json(work/'motion_checks.json').get('blocking',[])
+    quality=dict(motion_checks_path=str((work/'motion_checks.json').relative_to(root)),
+        blocking=blockers,passed=review['passed'] and not blockers,human_approval_required=True,pipeline_version=VERSION,
         design_sha256=store.digest(directory/'design.json'),video_sha256=ref['sha256'],
         storyboard_sha256=store.digest(directory/'storyboard.json'),
         review_model=(session.job.get('vision_pricing') or {}).get('model','dom_only'),summary=review['summary'],
@@ -294,7 +335,7 @@ def _publish(root,directory,session,work,design,plan,assets,ref,review):
                 pass
     session.job.update(progress='ready_for_review',quality_issues=review['issues']);session.save()
     return directory/'design.json',dict(review_path=str((directory/'design.md').relative_to(root)),
-        render_engine='remotion',remotion_render=ref,design_pipeline=VERSION,quality_passed=review['passed'],
+        render_engine='remotion',remotion_render=ref,design_pipeline=VERSION,quality_passed=quality['passed'],blocking=blockers,
         quality_path=str((directory/'quality.json').relative_to(root)),
         storyboard_path=str((directory/'storyboard.json').relative_to(root)))
 
@@ -312,6 +353,13 @@ def generate(root,directory,session,context):
     context=with_visual_handoff(context)
     job=session.job
     session.max_requests=12
+    if context.get('visual_profile'):
+        # A resumed repair reuses the visual plan, including the camera cues.
+        for saved in sorted(directory.glob('round_*/design.json'), reverse=True):
+            shots = store.read_json(saved).get('shot_plan')
+            if shots:
+                context['shot_plan'] = shots
+                break
     max_repairs=job.get('input',{}).get('max_repairs',MAX_REPAIRS)
     if type(max_repairs) is not int or not 0<=max_repairs<=MAX_REPAIRS:
         raise WorkflowError('INVALID_INPUT','At most two automatic repairs are allowed')
@@ -327,6 +375,13 @@ def generate(root,directory,session,context):
             storyboard_path=str((directory/'storyboard.json').relative_to(root)))
     cap_path=directory/'system_capabilities.json'
     capabilities=store.read_json(cap_path) if cap_path.exists() else scene_references.capabilities()
+    if context.get('visual_profile'):
+        capabilities = dict(capabilities, components=list(dict.fromkeys(
+            capabilities['components'] + shorts.COMPONENTS)))
+        capabilities['frame_contract']['themes'] = {'ivory': shorts.PROFILE}
+        capabilities['apis'] = [a for a in capabilities['apis'] if a not in ('Img','staticFile','random')]
+        for name in shorts.COMPONENTS:
+            capabilities['component_apis'][name] = dict(available=True, module='./kit')
     legacy._write(cap_path,capabilities)
     if capabilities['runtime']['version']!=scene_references.remotion_runtime.info()['version']:
         raise WorkflowError('DEPENDENCY_ERROR','Installed Remotion changed during this job')
@@ -344,11 +399,19 @@ def generate(root,directory,session,context):
                 if 'visual_review' in context and context.get('visual_review') is not None
                 else ai_config.scene_visual_review_enabled())
     vision=None
+    unavailable=None
     if use_vision:
-        vision=scene_vision.CLIENT_FACTORY()
-        if 'vision_pricing' not in job:
-            job['vision_pricing']=vision.preflight(search=False);session.save()
-        if job['vision_pricing']['model']!=scene_vision.review_model():
+        try:
+            vision=scene_vision.CLIENT_FACTORY()
+            if 'vision_pricing' not in job:
+                job['vision_pricing']=vision.preflight(search=False)
+        except WorkflowError as exc:
+            if 'cast' not in context or exc.code in ('ARTIFACT_CHANGED','TASK_PAUSED','MODEL_MISMATCH'):
+                raise
+            unavailable=_detail(exc,'evaluating_frames')
+            use_vision=False
+        session.save()
+        if use_vision and job['vision_pricing']['model']!=scene_vision.review_model():
             raise WorkflowError('MODEL_MISMATCH','Restore the configured visual review model')
     plan=None;source=None;issues=[];latest=None
     allowed={'INVALID_SCENE_DESIGN','INVALID_SCENE_REFERENCE','INVALID_SCENE_CODE','RENDER_FAILED',
@@ -358,7 +421,13 @@ def generate(root,directory,session,context):
         result_path=work/'result.json'
         if result_path.exists():
             result=store.read_json(result_path)
-            if (work/'storyboard.json').exists():plan=store.read_json(work/'storyboard.json')
+            if (work/'storyboard.json').exists():
+                plan=store.read_json(work/'storyboard.json')
+                if context.get('visual_profile'):
+                    if (work/'design.json').exists():
+                        context['shot_plan']=store.read_json(work/'design.json')['shot_plan']
+                    else:
+                        plan=None
             if (work/'scene.tsx').exists():source=(work/'scene.tsx').read_text()
             issues=result['issues']
             if result.get('reference') and result.get('review'):
@@ -374,34 +443,59 @@ def generate(root,directory,session,context):
             legacy._write(work/'storyboard.json',plan)
             _progress(session,'reading_references',index)
             references=scene_references.lookup(plan['required_apis'],plan['recipe_ids'])
+            if context.get('visual_profile'):
+                references['references'] = [dict(path='shorts/index.tsx', content=shorts.CODE)]
+                for name, info in references['installed_apis'].items():
+                    if name.split('.')[-1] in shorts.COMPONENTS:
+                        info.update(available=True, module='./kit')
+                references['missing'] = [api for api in references['missing']
+                                         if api.split('.')[-1] not in shorts.COMPONENTS]
             legacy._write(work/'references.json',references)
             if references['missing']:
                 raise WorkflowError('INVALID_SCENE_REFERENCE','Unavailable APIs: '+', '.join(references['missing']))
             design=_manifest(plan, context['render_profile']);design['generation_job_id']=job['job_id']
-            legacy._write(work/'design.json',design)
+            if context.get('visual_profile'):
+                design.update(visual_profile=shorts.PROFILE, character_registry=context.get('cast',context.get('character_registry')),
+                              shot_plan=context['shot_plan'])
+            if 'cast' not in context:
+                legacy._write(work/'design.json',design)
             _progress(session,'writing_code' if index==0 else 'repairing_code',index)
             history=[dict(round=p.parent.name,issues=store.read_json(p)['issues'])
                      for p in sorted(directory.glob('round_*/result.json'))]
             source=_code(session,dict(context,repair_history=history),plan,references,index,source,issues)
             store.materialize(work,'scene.tsx',content=source.encode())
             _progress(session,'rendering_draft',index)
+            if 'cast' in context:
+                clip=json.loads(source.splitlines()[0].split(' ',2)[2])
+                design.update(clip=clip,previous_video=context.get('previous_video'),previous_end=context.get('previous_end'),end_state=registry.boundary(clip,-1))
+                legacy._write(work/'design.json',design)
             ref=render_code(root,work,session,design,source,context['config'])
             checks,render_checks,manifest=evidence(root,work,ref,design,plan,
-                frame_budget=context.get('evidence_frame_budget',180),
+                frame_budget=context.get('evidence_frame_budget',
+                    max(180,ref['video']['frame_count'] + 1) if context.get('visual_profile') else 180),
                 extract_frames=use_vision)
             scene_drafts.publish(root,work,session,ref)
             if latest is not None and latest[4].get('path') and latest[4].get('path')!=ref.get('path'):
                 store.project_path(root,latest[4]['path']).unlink(missing_ok=True)
-            if use_vision:
+            if use_vision and not checks.get('blocking'):
                 # A valid video remains reviewable even when Vision cannot return valid JSON.
                 review=dict(passed=False,summary='AI chưa hoàn tất kiểm tra hình ảnh',criteria_results=[],issues=[])
                 latest=(work,design,plan,assets,ref,review)
                 _progress(session,'evaluating_frames',index)
-                review=legacy._review(root,session,vision,plan,design,manifest,render_checks,index,
-                    phase_prefix='v3',visual_handoff=context.get('visual_handoff'),
-                    visual_intent=context.get('scene',{}).get('visual_intent'))
+                try:
+                    review=legacy._review(root,session,vision,plan,design,manifest,render_checks,index,
+                        phase_prefix='v3',visual_handoff=context.get('visual_handoff'),
+                        visual_intent=context.get('scene',{}).get('visual_intent'))
+                except WorkflowError as exc:
+                    if 'clip' not in design or exc.code in ('ARTIFACT_CHANGED','TASK_PAUSED','MODEL_MISMATCH','INVALID_VISUAL_REVIEW'):
+                        raise
+                    review.update(summary='Chưa xác minh hình ảnh. Cần xem thủ công.',issues=[_detail(exc,'evaluating_frames')])
+                    job.update(quality_issues=review['issues'])
+                    session.save()
+                    return _publish(root,directory,session,work,design,plan,assets,ref,review)
                 # Exact duration is technical; other geometric measurements are visual review clues.
-                timing=[i for i in checks['issues'] if i['category']=='timing' and i['problem'].startswith('Video duration')]
+                timing=[i for i in checks['issues'] if (i['category']=='timing' and i['problem'].startswith('Video duration'))
+                        or i in checks.get('shorts_audit', [])]
                 review=copy.deepcopy(review)
                 review['issues']=timing+review['issues']
                 review['passed']=review['passed'] and not timing
@@ -417,6 +511,12 @@ def generate(root,directory,session,context):
                     det_issues.append(dict(category='layout',time=0,object_ids=[],
                         problem='Kiểm tra bố cục/kỹ thuật không đạt nhưng thiếu chi tiết lỗi.',
                         fix='Kiểm tra lại bố cục DOM và thời lượng video.'))
+                if unavailable and not det_issues:
+                    review=dict(passed=False,summary='AI chưa kiểm tra hình ảnh. Cần xem thủ công.',
+                                criteria_results=[],issues=[unavailable])
+                    job.update(quality_issues=review['issues'])
+                    session.save()
+                    return _publish(root,directory,session,work,design,plan,assets,ref,review)
                 if not det_issues:
                     review=dict(passed=True,
                         summary='Đã qua kiểm tra kỹ thuật và bố cục DOM; chờ người dùng duyệt preview.',
@@ -476,6 +576,8 @@ def render_final(root, artifact, config=None):
     if store.digest(root/ref['code_path'])!=ref['code_sha256']:
         raise WorkflowError('ARTIFACT_CHANGED','Approved source changed')
     design=store.read_json(root/artifact['path'])
+    if ref.get('shorts_library') and ref['shorts_library'] != (registry.library_hash() if ref.get('shorts_style')==registry.STYLE else shorts.library_hash()):
+        raise WorkflowError('ARTIFACT_CHANGED','Shorts 2.5D library changed after review')
     profile = ref.get('render_profile', {})
     canvas = 'LandscapeCanvas.tsx' if profile.get('logical_width') == 1600 else 'Root.tsx'
     for name,checksum in [('../../remotion/src/kit.tsx',ref.get('component_sha256')),
@@ -498,6 +600,9 @@ def render_final(root, artifact, config=None):
     preview=store.read_json(root/ref['metadata_path'])['video']['layout_telemetry']
     final=metadata['video'].get('layout_telemetry',{})
     checks=compare_layouts(preview,final,design)
+    if 'clip' in design and (preview.get('rig')!=final.get('rig') or not final.get('rig')):
+        checks['issues'].append(dict(problem='Chuyển động bản xuất khác bản xem trước.'))
+        checks['passed']=False
     path=metadata_path.with_suffix('.layout.json');store.atomic_write(path,checks)
     output['layout_checks_path']=str(path)
     if not checks['passed']:

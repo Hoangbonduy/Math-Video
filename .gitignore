@@ -16,6 +16,7 @@ remotion/out/
 !/remotion/package-lock.json
 !/remotion/tsconfig.json
 !/remotion/*.mjs
+!/remotion/validate.cjs
 !/remotion/src/
 !/remotion/src/**
 /tests/*

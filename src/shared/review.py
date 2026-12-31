@@ -39,6 +39,10 @@ def record_review(project_dir, stage, version, decision, *, scene_id=None, feedb
         if stage == "scene_design":
             if artifact.get("design_pipeline") in (2,3) and decision=="approve":
                 from src.scene_design.scene_pipeline import verify_quality
+                from src.scene_design import registry
+                cast=registry.get(root,project)
+                if cast and (not cast['approved'] or artifact.get('remotion_render',{}).get('cast_hash')!=registry.fingerprint(registry.subset(cast,scene_id))):
+                    raise WorkflowError('STALE_REVIEW','Hãy duyệt bộ mẫu và dựng lại cảnh đã thay đổi.')
                 verify_quality(root,artifact)
             ref=project.get("design_previews",{}).get(scene_id+":"+version)
             if artifact.get("render_engine")=="remotion" and (not ref or ref.get("renderer")!="remotion"):

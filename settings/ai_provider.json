@@ -1,11 +1,12 @@
 {
   "backend": "codex",
   "codex": {
-    "model": "gpt-6.1-terra",
-    "reasoning_effort": "xhigh",
+    "model": "gpt-6.2-sol",
+    "reasoning_effort": "medium",
     "timeout_seconds": 600,
-    "judge_model": "gpt-6.2-sol",
-    "judge_reasoning_effort": "high",
+    "judge_model": "gpt-6.3-astra",
+    "judge_reasoning_effort": "medium",
+    "command": "/home/hoang/.local/bin/codex",
     "scene_model": "gpt-6.2-sol",
     "scene_reasoning_effort": "medium"
   }

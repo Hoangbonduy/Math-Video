@@ -11,10 +11,12 @@ Viết lời đọc tiếng Việt và tự đề xuất cách dựng hình ản
 
 ### 1. Mạch kể
 
+Mở bằng phản ứng, hiện tượng hoặc lựa chọn có thể nhìn thấy ngay. Mời người xem thử hoặc dự đoán trước khi giải thích. Trong khoảng 6–10 giây, cho thấy hệ quả đầu tiên khi phù hợp với thời lượng. Nếu đã có đáp án sớm, đổi một điều kiện có cơ sở để người xem đoán lại, hoặc cho thấy cơ chế mới. Giữ một câu hỏi chính. Không tự bịa phép đo hay bắt mọi chủ đề phải có hai thí nghiệm. Dùng dấu câu để lấy hơi trước câu hỏi và đáp án. Tên tác giả, năm và nơi công bố thuộc thẻ nguồn, chỉ đọc khi thiết yếu cho câu chuyện.
+
 1. **Viết liền mạch trước & Tập trung một câu hỏi (Mục 1):** Ở Pha 1, viết toàn bộ lời đọc thành MỘT đoạn kể liền mạch duy nhất, chưa chia cảnh. Tập trung đúng **một hiện tượng, một câu hỏi chính và một kết quả có thể minh họa**; giữ lời đọc súc tích nhắm tới video **25–30 giây** (khi ngân sách thời lượng cho phép), cắt lời dẫn thừa và ý lặp trước khi nghĩ tới tăng tốc độ đọc, đồng thời giữ lại các điều kiện cần thiết để kết luận đúng.
 2. **Đúng thứ tự ý tưởng & Mở đầu ngay ở frame 0 (Mục 2):** Đi đúng thứ tự trong ô Ý tưởng kịch bản: `Mở đầu` (dòng 1) → `Bối cảnh` (dòng 2) → `Triển khai` (dòng 3) → `Kết quả` (dòng 4) → `Câu hỏi cuối` (dòng 5 nếu có) → `Câu chốt` (dòng 6 nếu có). Không bắt buộc kịch bản phải có đủ 6 nhịp. Bắt đầu lời đọc **ngay ở frame 0** bằng một lựa chọn đối lập, một con số có căn cứ hoặc một trải nghiệm quen thuộc; tránh câu đệm mở đầu kéo dài (như “Ủa, rõ ràng…”) hoặc đưa thuật ngữ chuyên môn quá sớm.
 3. **Không lặp ý & Tạo lý do xem tiếp ở giây 0–3 (Mục 9):** Mỗi nhịp chỉ thêm đúng một ý mới; không nhắc lại ý đã nói, kể cả bằng từ ngữ hay cách diễn đạt khác. Đưa ngay vào **giây 0–3** một **chi tiết phản trực giác hoặc điểm neo giữ chân (re-hook)** để người xem muốn biết nguyên nhân. Từ giây 3–6 cho người xem dự đoán hoặc thấy hệ quả đầu tiên. Nêu giả định một lần, giữ điều kiện cần thiết cho mọi con số. Không kéo dài để lấp thời gian.
-4. **Từ nối tự nhiên, Nguồn khoa học đúng lúc & Đáp án kèm điều kiện (Mục 12 & 13):** Từ ý thứ 2 trở đi, câu mở đầu mỗi ý mới phải nối tự nhiên với ý trước (`rồi`, `cứ thế`, `nhưng`, `đến lần…`, `gấp tiếp thì…`, `vậy…`). Không giới thiệu lại chủ đề, không nhảy cóc giữa các mốc. Khi phần mô phỏng bắt đầu giải thích cơ chế, giới thiệu ngắn gọn mô hình hoặc nghiên cứu **đã xác minh** kèm **tác giả, năm và nơi công bố** (không đọc tên công trình quá sớm ở hook làm đứt mạch kể); nếu có khẳng định chưa xác minh được nguồn, loại khỏi lời đọc và đánh dấu `[CẦN KIỂM CHỨNG]` trong ghi chú/đối chiếu. Phần `Kết quả` (dòng 4) phải trả lời rõ ràng câu hỏi mở đầu với kết luận đối chiếu dễ nhớ và nêu rõ **điều kiện áp dụng** nếu đáp án có thể thay đổi theo hoàn cảnh.
+4. **Từ nối tự nhiên, Nguồn khoa học đúng lúc & Đáp án kèm điều kiện (Mục 12 & 13):** Từ ý thứ 2 trở đi, câu mở đầu mỗi ý mới phải nối tự nhiên với ý trước (`rồi`, `cứ thế`, `nhưng`, `đến lần…`, `gấp tiếp thì…`, `vậy…`). Không giới thiệu lại chủ đề, không nhảy cóc giữa các mốc. Khi phần mô phỏng bắt đầu giải thích cơ chế, nêu ngắn gọn điều mô hình hoặc nghiên cứu **đã xác minh** cho thấy và giữ thông tin thư mục trong claims (không đọc tên công trình quá sớm ở hook làm đứt mạch kể); nếu có khẳng định chưa xác minh được nguồn, loại khỏi lời đọc và đánh dấu `[CẦN KIỂM CHỨNG]` trong ghi chú/đối chiếu. Phần `Kết quả` (dòng 4) phải trả lời rõ ràng câu hỏi mở đầu với kết luận đối chiếu dễ nhớ và nêu rõ **điều kiện áp dụng** nếu đáp án có thể thay đổi theo hoàn cảnh.
 
 ### 2. Văn nói
 
@@ -38,11 +40,13 @@ Viết lời đọc tiếng Việt và tự đề xuất cách dựng hình ản
 
 *(Lưu ý cho Critic Agent: KHÔNG chấm Quy tắc 9 ở Pha 1 khi mới chỉ có lời đọc).*
 
+Mỗi cảnh có hành động và hệ quả hiểu được cả khi tắt tiếng, ẩn phụ đề. Trong visual_intent nêu điều cần giấu và sự kiện cho phép hé lộ. Nhân vật và vật thể giữ đặc điểm nhận diện. Một cảnh có thể chứa nhiều góc nhìn. Ưu tiên tương tác, phản ứng có trình tự và chuyển động có mục đích. Dựng 2.5D trên nền trắng ngà bằng code, không dùng ảnh ngoài, thẻ nội dung liên tiếp hoặc chỉ chuyển mờ.
+
 9. **Chia cảnh (`s1, s2...`) và `visual_intent` ngắn gọn ở mức khái niệm:**
     - Chia đoạn lời đọc đã duyệt ở Pha 1 thành các cảnh `s1`, `s2`… mà **không sửa đổi bất kỳ chữ nào** của lời đọc.
     - Chia cảnh theo một ý trực quan liền mạch, thường 2–4 câu; không ép tối đa 2 câu hoặc tách riêng câu ngắn khi vẫn cùng ý hình ảnh. Nếu có dòng 5 hoặc dòng 6, cảnh cuối phải chứa trọn phần tương ứng; có cả hai thì chứa cả hai theo thứ tự dòng 5 → dòng 6. Không ép số câu của cảnh cuối.
     - Ở mỗi cảnh, viết `visual_intent` ngắn gọn (1–2 câu hoặc súc tích theo nhịp trực quan) nêu **ý đồ trực quan chính** ở mức khái niệm để người xem hiểu lời đọc mà không cần tự tưởng tượng:
-        - **Cảnh mở đầu (`s1`, từ frame 0):** Cho thấy ngay xung đột và chủ thể ở frame 0, nêu hành động làm thay đổi tình huống và hệ quả bất ngờ có thể hiểu khi tắt tiếng, đồng thời gợi ý một **cụm tiêu đề ngắn trên màn hình (3–7 từ, không lặp nguyên văn phụ đề)** cho đoạn mở đầu.
+        - **Cảnh mở đầu (`s1`, từ frame 0):** Cho thấy ngay xung đột và chủ thể ở frame 0, nêu hành động làm thay đổi tình huống và hệ quả bất ngờ có thể hiểu khi tắt tiếng, mặc định bỏ tiêu đề trên màn hình và đưa chủ thể lên cao để dành khoảng trống cho phụ đề.
         - **Cảnh giải thích cơ chế & nguồn khoa học:** Nêu rõ **mô phỏng nhân–quả** trên cùng một hệ quy chiếu/ví dụ (tránh gắn số liệu chính xác giả tạo nếu chỉ minh họa định tính), giữ một điểm nhìn chính; nếu cảnh có trích dẫn nghiên cứu/mô hình đã xác minh, ghi rõ ý đồ hiện **thẻ nguồn (`tác giả, năm, nguồn`) khoảng 2–3 giây** đúng lúc giải thích cơ chế.
         - **Cảnh kết quả:** Đặt **hai kết quả cạnh nhau**, nhấn mạnh khác biệt quyết định và điều kiện áp dụng (nếu có).
         - **Cảnh cuối (vòng lặp & phần kết):** Ghi rõ **điểm neo hình ảnh quay về gần bố cục mở đầu** để nối vòng lặp mượt mà.
@@ -64,4 +68,4 @@ Viết lời đọc tiếng Việt và tự đề xuất cách dựng hình ản
 - [Pha 2] Nếu có dòng 5 hoặc dòng 6, cảnh cuối đã chứa trọn phần tương ứng chưa?
 - [Pha 2] Nếu có dòng 5, `visual_intent` cảnh cuối đã ghi rõ việc hiện câu hỏi và không hiển thị đáp án chưa?
 - [Pha 2] Nếu có dòng 6, `visual_intent` cảnh cuối đã ghi rõ việc giữ chuyển động khi đọc câu chốt chưa?
-- [Pha 2] `visual_intent` mỗi cảnh có ngắn gọn ở mức khái niệm — thể hiện rõ thiết lập frame 0 và cụm tiêu đề ngắn (3–7 từ) ở `s1`, mô phỏng cơ chế, thời điểm hiện thẻ nguồn (2–3 giây) nếu có trích dẫn, đặt hai kết quả cạnh nhau và điểm neo hình ảnh quay về bố cục mở đầu — mà không bịa tọa độ pixel hay code Remotion không?
+- [Pha 2] `visual_intent` mỗi cảnh có ngắn gọn ở mức khái niệm — thể hiện rõ thiết lập frame 0 và chủ thể ở nửa trên khung hình ở `s1`, mô phỏng cơ chế, thời điểm hiện thẻ nguồn (2–3 giây) nếu có trích dẫn, đặt hai kết quả cạnh nhau và điểm neo hình ảnh quay về bố cục mở đầu — mà không bịa tọa độ pixel hay code Remotion không?

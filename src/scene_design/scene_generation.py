@@ -25,7 +25,7 @@ BUDGET=0.50
 BASE='generation/checkpoint_5'
 DESIGN_REPAIR_LIMIT=2
 DESIGN_PIPELINE_VERSION=3
-DESIGN_PROMPT_VERSION=22
+DESIGN_PROMPT_VERSION=23
 
 
 def _compact_code_preview(text, limit=1800):
@@ -46,7 +46,8 @@ def _scene_snapshot(root,project,reviews,sid,drafts=None):
         artifact=None
     if artifact:
         review_status=wf._request(reviews,artifact)['status']
-        if artifact.get('quality_passed') is False and review_status!='approved':
+        measured=(artifact.get('remotion_render') or {}).get('cast_hash') and artifact.get('blocking')==[]
+        if artifact.get('quality_passed') is False and review_status!='approved' and not measured:
             artifact=None
     draft=(drafts or {}).get(sid) if artifact is None else None
     if draft:
@@ -69,10 +70,15 @@ def _scene_snapshot(root,project,reviews,sid,drafts=None):
         code_path=store.project_path(root,code_rel)
         if code_path.is_file():
             try:
-                code=_compact_code_preview(code_path.read_text(encoding='utf-8'))
+                source=code_path.read_text(encoding='utf-8')
+                if source.startswith('// axiora:ivory-25d-v2 '):
+                    source=source.partition('\n')[2]
+                code=_compact_code_preview(source)
             except Exception:
                 code=None
     snapshot=dict(
+        end_state=design.get('end_state'),
+        last_frame=None,
         scene_id=sid,
         narration=design.get('narration',''),
         visual_strategy=design.get('visual_strategy',''),
@@ -80,6 +86,10 @@ def _scene_snapshot(root,project,reviews,sid,drafts=None):
         groups=design.get('groups',[]),
         **({'code':code} if code else {}),
     )
+    if artifact and design.get('end_state'):
+        ref=artifact.get('remotion_render') or {}
+        if ref.get('metadata_path') and ref.get('path'):
+            snapshot['last_frame']={k:ref[k] for k in ('path','sha256')}
     sha=artifact.get('sha256') if artifact else store.digest(design_path)
     return snapshot,sha
 
@@ -444,6 +454,16 @@ def _has_scene_video(root, project, scene_id, drafts):
     artifact = wf._latest(project, 'scene_design', scene_id)
     refs = [(artifact or {}).get('remotion_render'),
             (drafts.get(scene_id) or {}).get('reference')]
+    from src.scene_design import registry
+    if project.get('shorts_style')==registry.STYLE:
+        cast=registry.get(root,project)
+        if not cast or not cast['approved']:
+            return False
+        expected=registry.fingerprint(registry.subset(cast,scene_id))
+        # An old preview is still playable but cannot satisfy a new model sheet.
+        if artifact and (refs[0] or {}).get('cast_hash')!=expected:
+            return False
+        refs=[ref for ref in refs if ref and ref.get('cast_hash')==expected]
     for ref in refs:
         if not ref or not ref.get('path'):
             continue
@@ -606,6 +626,18 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                     approval_sha256=approval_sha256,target_seconds=durations[target],
                     script_bundle=script['bundle'],base_version=base['version'] if base else None,base_sha256=base['sha256'] if base else None,feedback=feedback,
                     render_engine='remotion',config=config,design_sha256=design['sha256'] if design else None,model=get_model(),**(dict(design_pipeline=DESIGN_PIPELINE_VERSION,design_prompt_version=DESIGN_PROMPT_VERSION if DESIGN_PIPELINE_VERSION==3 else 8,max_repairs=repairs) if stage=='scene_design' and DESIGN_PIPELINE_VERSION in (2,3) else {}))
+                from src.scene_design import shorts
+                from src.scene_design import registry
+                cast = registry.get(root,project) if not long_form and stage=='scene_design' else None
+                if cast or (project.get('shorts_style')==registry.STYLE and stage=='scene_design'):
+                    registry.require(cast and cast['approved'] and cast['approval']==approval_sha256,'Duyệt bộ mẫu trước khi dựng cảnh.')
+                    fingerprint.update(cast_hash=registry.fingerprint(registry.subset(cast,target)))
+                ivory = bool(cast) or (not long_form and project.get('shorts_style') == shorts.STYLE
+                         and stage == 'scene_design' and DESIGN_PIPELINE_VERSION == 3)
+                if ivory:
+                    fingerprint['shorts_library'] = registry.library_hash() if cast else shorts.library_hash()
+                    fingerprint['shorts_style'] = registry.STYLE if cast else shorts.STYLE
+                    fingerprint['character_registry'] = shorts.character_registry(script['sha256'])
                 if timing:
                     fingerprint['narration_timing'] = timing
                 previous_render=None
@@ -613,7 +645,7 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                 is_closing_scene = (target == project['scene_ids'][-1] and not long_form)
                 if stage=='scene_design':
                     fingerprint['execution_policy']=dict(prompt_version=DESIGN_PROMPT_VERSION,max_repairs=2,
-                        human_approval_required=True,visual_review_before_human=ai_config.scene_visual_review_enabled())
+                        human_approval_required=True,visual_review_before_human=bool(cast) or ai_config.scene_visual_review_enabled())
                     from src.scene_design.scene_drafts import current as current_drafts
                     _drafts_for_prev=current_drafts(root)
                     prev_scene_snapshot,prev_scene_sha=_previous_scene_context(root,project,reviews,target,_drafts_for_prev)
@@ -686,6 +718,17 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                     is_closing_scene=is_closing_scene,
                     narration_timing=timing
                 )
+                if ivory:
+                    context.update(visual_profile=shorts.PROFILE, character_registry=fingerprint['character_registry'],
+                                   word_cues=(timing or {}).get('word_cues', []))
+                    if cast:
+                        context.update(cast=registry.subset(cast,target),visual_review=True,
+                                       previous_end=(prev_scene_snapshot or {}).get('end_state'),
+                                       previous_video=(prev_scene_snapshot or {}).get('last_frame'))
+                        context.pop('character_registry',None)
+                    context['verified_claims'] = [
+                        c for c in payload['script'].get('claims', [])
+                        if c.get('claim_id') in scene.get('claim_refs', [])]
                 if long_form:
                     context['video_mode'] = 'long'
                 if job.get('evidence_options') and stage=='scene_design':
@@ -802,7 +845,7 @@ def run_scenes(project_dir, *, scene_id=None, retry_uncertain=None, trial_mode=F
                     job.update(status='awaiting_review',last_error=None); session.save()
                     wf._save(root,project,reviews)
                     render_path=(extra.get('remotion_render') or {}).get('path')
-                    if stage=='scene_design' and render_path and not long_form:
+                    if stage=='scene_design' and render_path and not long_form and not cast:
                         keep=[render_path]
                         clip=wf._latest(project,'scene_clip',target)
                         if clip and clip.get('path'):

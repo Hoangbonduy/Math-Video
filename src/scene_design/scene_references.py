@@ -10,7 +10,7 @@ RECIPES = {
     'comparison': 'Stack two compact matching-scale panels inside the portrait safe area.',
     'formula_steps': 'Render Formula with KaTeX and explicit timed steps; fade/translate using frame interpolation.',
     'explanatory_motion': 'Show a concrete anchor at frame zero; meaningful motion before 0.8s; useCurrentFrame drives every state.',
-    'hook_frame_zero': 'Use StageBackground, a legible 1-2 line title (hide by frame 90), contrast then action then consequence in the first three seconds, and HeroSpring (opacity 1 at frame 0, scale 0.85->1.0 in 12 frames) so the situation is mute-readable at frame 0.',
+    'hook_frame_zero': 'Use StageBackground, an elevated subject without a heading, contrast then action then consequence in the first three seconds, and HeroSpring (opacity 1 at frame 0, scale 0.85->1.0 in 12 frames) so the situation is mute-readable at frame 0.',
     'simulation_comparison': 'Simulate cause, process and outcome in one shared reference frame with matching-scale panels, meaningful visual changes every 45-75 frames after the hook, and optional CitationBadge (60-90 frames).',
     'loop_return': 'In closing scenes, place side-by-side results inside Shorts safe margins and transition the layout back toward opening_scene_in_video for a seamless loop.',
 }

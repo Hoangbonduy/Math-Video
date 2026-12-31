@@ -245,6 +245,16 @@ def verify_quality(root,artifact):
     for item in quality.get('evidence_files',[]):
         target=store.project_path(root,item['path'])
         if not target.is_file() or store.digest(target)!=item['sha256']:raise WorkflowError('ARTIFACT_CHANGED','Bằng chứng đánh giá cảnh đã thay đổi.')
+    if ref.get('cast_hash'):
+        from src.scene_design import registry
+        current=registry.get(root,store.read_json(root/'project.json'))
+        if not current or not current['approved'] or registry.fingerprint(registry.subset(current,ref['scene_id']))!=ref['cast_hash']:
+            raise WorkflowError('STALE_REVIEW','Bộ mẫu đã thay đổi. Cần dựng lại cảnh.')
+        if quality.get('blocking') or not any(
+                item['path']==quality.get('motion_checks_path') and
+                store.read_json(root/item['path']).get('blocking')==[]
+                for item in quality['evidence_files']):
+            raise WorkflowError('SCENE_QUALITY_REQUIRED','Cần sửa lỗi khớp hoặc tiếp xúc trước khi duyệt.')
     return quality
 
 

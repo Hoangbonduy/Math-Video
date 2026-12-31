@@ -1,3 +1,5 @@
+> Tài liệu lịch sử cho bản dựng cũ. Short mới và lượt làm lại theo [quy chuẩn 2.5D](shorts-ivory.md).
+
 # Axiora 2D YouTube Shorts — Shared Contract
 
 Tài liệu hợp đồng dùng chung giữa **Agent 1 (Script & Research)**, **Agent 2 (Remotion & Scene Design)**, **Agent 3 (Audio, Captions & Export)** và **Agent 4 (Orchestrator & QA Verifier)**, chuẩn hóa từ [docs/axiora-prompt-shorts-2d.md](axiora-prompt-shorts-2d.md).

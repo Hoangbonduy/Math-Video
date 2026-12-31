@@ -97,6 +97,7 @@ try {
  const {settings}=request;
  const duration=settings.durationInFrames;
  let imports, component, publicDir, serveUrl, inputProps;
+ let kit = 'src/kit.tsx';
  if (request.media_asset) {
   const asset=request.media_asset;
   const name='source'+path.extname(asset.path);
@@ -117,6 +118,18 @@ try {
   const [canvas,module]=wide?['LandscapeCanvas','LandscapeCanvas']:['SceneCanvas','Root'];
   imports='import {'+canvas+'} from '+JSON.stringify(path.join(base,'src',module))+'; import {GeneratedScene} from "./scene";';
   component='<'+canvas+' Scene={GeneratedScene}/>';
+  const marker = fs.readFileSync(source,'utf8').split('\n',1)[0];
+  if (!wide && marker.startsWith('// axiora:ivory-25d-v2 ')) {
+    kit = 'src/shorts/index.tsx';
+    const clip = JSON.parse(marker.slice('// axiora:ivory-25d-v2 '.length));
+    imports += 'import {RigStage} from '+JSON.stringify(path.join(base,'src/rig/Stage.jsx'))+'; import {StageBackground} from "./kit"; const RigScene=()=> <StageBackground><div style={{position:"absolute",inset:0,transform:"translateY(-140px)"}}><RigStage clip={'+JSON.stringify(clip)+'}/><GeneratedScene/></div></StageBackground>;';
+    component='<SceneCanvas Scene={RigScene}/>';
+  }
+  if (!wide && marker==='// axiora:ivory-25d-v1') {
+    kit = 'src/shorts/index.tsx';
+    imports += 'import {StageBackground} from "./kit"; const IvoryScene=()=> <StageBackground><GeneratedScene/></StageBackground>;';
+    component='<SceneCanvas Scene={IvoryScene}/>';
+  }
  }
  if (!serveUrl) {
  fs.writeFileSync(path.join(work,'index.tsx'),`import React from 'react';
@@ -126,20 +139,25 @@ try {
  registerRoot(Root);`);
  console.log("Bundling Remotion scene");
  // Each render has a unique entry point, so persistent cache cannot be reused.
- serveUrl=await bundle({publicDir,enableCaching:false,entryPoint:path.join(work,'index.tsx'),outDir:path.join(work,'bundle'),webpackOverride:c=>({...leanWebpack(c),resolve:{...c.resolve,alias:{...c.resolve?.alias,'./kit':path.join(base,'src/kit.tsx')}}})});
+ serveUrl=await bundle({publicDir,enableCaching:false,entryPoint:path.join(work,'index.tsx'),outDir:path.join(work,'bundle'),webpackOverride:c=>({...leanWebpack(c),resolve:{...c.resolve,alias:{...c.resolve?.alias,'./kit':path.join(base,kit)}}})});
  }
  console.log("Selecting composition",serveUrl);
  const composition=await selectComposition({serveUrl,inputProps,id:'GeneratedScene',browserExecutable:request.browser_executable});
- const samples=new Map();
+ const samples=new Map(), rigs=new Map();
  console.log("Rendering video",request.expected_video);
  await renderMedia({serveUrl,composition,inputProps,browserExecutable:request.browser_executable,codec:'h264',
   outputLocation:request.expected_video,concurrency:request.editorial_scene ? 3 : 2,
-  onBrowserLog:log=>{const i=log.text.indexOf('MATH_VIDEO_LAYOUT:');if(i>=0){try{const row=JSON.parse(log.text.slice(i+18));samples.set(row.frame,row);}catch{}}},
+  onBrowserLog:log=>{
+    if(log.text.includes('AX_RIG:')) {
+      const row=JSON.parse(log.text.split('AX_RIG:')[1]);
+      rigs.set(row.frame,row);
+    }
+    const i=log.text.indexOf('MATH_VIDEO_LAYOUT:');if(i>=0){try{const row=JSON.parse(log.text.slice(i+18));samples.set(row.frame,row);}catch{}}},
   chromiumOptions:{gl:'swangle'}});
  console.log("Rendered video");
  const rows=[...samples.values()].sort((a,b)=>a.frame-b.frame);
  const issues=deduplicateIssues(rows.flatMap(r=>r.issues||[]), rows.length);
- const telemetry={checked_frames:rows.length,object_ids:[...new Set(rows.flatMap(r=>Object.keys(r.objects)))],samples:rows,issues,events:[],candidates:[]};
+ const telemetry={rig:[...rigs.values()].sort((a,b)=>a.frame-b.frame),checked_frames:rows.length,object_ids:[...new Set(rows.flatMap(r=>Object.keys(r.objects)))],samples:rows,issues,events:[],candidates:[]};
  fs.writeFileSync(request.report_path,JSON.stringify({status:'success',layout_telemetry:telemetry}));
 } catch(e){console.error(e);fs.writeFileSync(request.report_path,JSON.stringify({status:'failed',error:String(e.stack||e)}));process.exitCode=1;}
 finally {fs.rmSync(work,{recursive:true,force:true});}

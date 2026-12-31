@@ -1,4 +1,4 @@
-# Math-Video v2.5.0
+# Math-Video · Shorts 2.5D
 
 Math-Video tạo video bằng AI, sử dụng React và Remotion để dựng các cảnh, Codex cho việc code tạo video. Bạn có thể tạo và duyệt kịch bản, tạo từng cảnh, rồi xuất video có lời đọc, nhạc nền và phụ đề.
 
@@ -37,6 +37,16 @@ python main.py serve-review --port 8765
 Mở http://127.0.0.1:8765 trong trình duyệt. Nếu cổng đã được sử dụng, đổi thành `--port 8766`.
 
 Trên dashboard, tạo và duyệt kịch bản, kiểm tra các cảnh, sau đó vào **Xuất video** để chọn giọng đọc và nhạc nền. Kết quả được lưu trong `data/projects/`. Việc tạo cảnh dùng Codex CLI và hạn mức tài khoản.
+
+## Shorts 2.5D
+
+Tạo Short mới hoặc bắt đầu lại từ Ý tưởng để dùng phong cách trắng ngà.
+Mở một dự án cũ để xem hoặc xuất lại vẫn giữ phiên bản đã lưu.
+Trong Thiết kế cảnh, chọn **Xem cả cảnh · tắt tiếng, ẩn phụ đề** để kiểm tra
+hành động, phản ứng và kết quả trước khi duyệt. Phụ đề thử chỉ mô phỏng vùng
+chữ. Phụ đề trên MP4 dùng mốc từ của lời đọc đã xử lý.
+
+Xem [quy chuẩn 2.5D](docs/shorts-ivory.md) và [ba ví dụ dựng bằng code](references/remotion/ivory-demo.tsx).
 
 ## Video dài
 

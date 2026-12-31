@@ -116,7 +116,27 @@ def collect_frames(root, work, ref, metadata, frame_budget=180, *, extract_frame
         return [], [], [], True
     video = metadata['video']
     frames, spans, complete = extract(root, work, ref, metadata, frame_budget)
-    contact_sheets = sheets(root, work, frames, [video['width'], video['height']])
+    if ref.get('shorts_style')=='ivory-25d-v2' and len(frames)>16:
+        ids={0,len(frames)-1}
+        for n in ref.get('keyframes',[]):
+            ids.add(min(range(len(frames)),key=lambda i:abs(frames[i]['frame']-n)))
+        if len(ids)>16:
+            ids={sorted(ids)[round(i*(len(ids)-1)/15)] for i in range(16)}
+        for n in range(1,16):
+            if len(ids)>=16: break
+            ids.add(round(n*(len(frames)-1)/16))
+        frames=[frames[i] for i in sorted(ids)]
+        complete=False
+    if ref.get('shorts_style') and len(frames) > 180:
+        # Keep frame order, never overwrite the previous batch or drop the reveal.
+        contact_sheets = []
+        for start in range(0, len(frames), 180):
+            directory = work / f'batch_{start//180:03}'
+            directory.mkdir(exist_ok=True)
+            contact_sheets.extend(sheets(root, directory, frames[start:start+180],
+                                         [video['width'],video['height']]))
+    else:
+        contact_sheets = sheets(root, work, frames, [video['width'], video['height']])
     return frames, contact_sheets, spans, complete
 
 

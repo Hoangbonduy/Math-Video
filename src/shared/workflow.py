@@ -330,6 +330,9 @@ def create_project(project_dir, topic, *, brief=None, video_mode="short"):
         project = dict(schema_version=1, project_id=uuid.uuid4().hex, revision=0,
                        topic=topic.strip(), video_mode=policy.name, stage="script", status="ready", scene_ids=[],
                        artifacts=[], created_at=_now(), updated_at=_now())
+        if policy.name == 'short':
+            from src.scene_design.shorts import STYLE
+            project['shorts_style'] = STYLE
         if brief is not None:
             project["brief"] = brief
         reviews = dict(schema_version=1, project_id=project["project_id"], revision=0, requests=[])

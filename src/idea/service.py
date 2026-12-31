@@ -48,6 +48,8 @@ def default_values(video_mode="short"):
         values.update(draft_values(store.read_json(path)))
     if video_mode == "long":
         values.update(duration="480–720 giây", format="landscape", goal="", expression="", style="")
+    else:
+        values['format'] = 'portrait'
     return values
 
 
@@ -69,7 +71,7 @@ def inputs(values, video_mode="short"):
                                  **({'requirements': requirements} if requirements else {})), video_mode=video_mode)
     if idea.get('format', 'landscape') not in ('landscape', 'portrait'):
         raise WorkflowError('INVALID_INPUT', 'Hãy chọn video ngang hoặc dọc.')
-    idea.setdefault('format', 'landscape')
+    idea.setdefault('format', 'landscape' if video_mode == 'long' else 'portrait')
     if video_mode == 'long' and idea['format'] != 'landscape':
         raise WorkflowError('INVALID_INPUT', 'Video dài dùng khung ngang 16:9.')
     return idea, brief
@@ -110,6 +112,9 @@ def apply_idea(project_dir, values, *, force_new=False):
                        stage='script', scene_ids=[], c7_enabled=True)
         for key in ('generation', 'assembly_manifest', 'av_manifest', 'voice_sample', 'design_previews', 'shared_resources'):
             project.pop(key, None)
+        if policy.name == 'short':
+            from src.scene_design.shorts import STYLE
+            project['shorts_style'] = STYLE
         config_path = root / 'scene_config.json'
         config = store.read_json(config_path) if config_path.exists() else copy.deepcopy(DEFAULT_CONFIG)
         width, height = sorted(config['render']['resolution'], reverse=True)

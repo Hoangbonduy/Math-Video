@@ -1,6 +1,6 @@
 'use strict';
 let state, context = {}, token, sid, selection, userHistory = false, revisionSeen = -1;
-let currentPage = ['idea', 'design', 'export', 'history'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'idea';
+let currentPage = ['idea', 'cast', 'design', 'export', 'history'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'idea';
 let editorTab = 'narration', refreshing = false, taskSignature = ''; 
 let ideaDraft, ideaBusy = false, workflowBusy = false, apiCompatible = false;
 let remotionRuntime, workflowTasks = {};
@@ -70,6 +70,7 @@ async function action(route, data) {
     notice(route === 'approve' ? 'Đã duyệt đúng phiên bản đang xem.' : 'Đã lưu yêu cầu. Tiến độ sẽ cập nhật ngay trên trang.');
     revisionSeen = -1;
     await refresh();
+    if (result.cast_required) { navigate('cast'); return false; }
     return true;
   } catch (error) { notice(error.message, true); return false; }
   finally { if (approvalKey) pendingApprovals.delete(approvalKey); }
@@ -80,7 +81,7 @@ function navigate(page) {
 }
 window.addEventListener('hashchange', () => {
   const page = location.hash.slice(1);
-  currentPage = ['idea', 'design', 'export', 'history'].includes(page) ? page : 'idea';
+  currentPage = ['idea', 'cast', 'design', 'export', 'history'].includes(page) ? page : 'idea';
   if (state) render();
 });
 function chooseScene(id) { sid = id; selection = null; userHistory = false; render(); }
@@ -109,10 +110,16 @@ function renderShell() {
     if (step.dataset.page === currentPage) step.setAttribute('aria-current', 'page');
     else step.removeAttribute('aria-current');
   }
-  const pageLabels = {idea:'Ý tưởng', design:'Thiết kế cảnh', preview:'Bản xem trước', export:'Xuất video', history:'Lịch sử kịch bản'};
+  const pageLabels = {cast:'Nhân vật & bối cảnh', idea:'Ý tưởng', design:'Thiết kế cảnh', preview:'Bản xem trước', export:'Xuất video', history:'Lịch sử kịch bản'};
   $('breadcrumb').textContent = currentPage === 'idea' ? 'Bắt đầu từ câu hỏi' : title + ' / ' + pageLabels[currentPage];
-  $('page-title').textContent = {idea:'Bạn muốn giải thích điều gì?', design:'Thiết kế cảnh bằng Remotion', preview:'Kiểm tra trước khi xuất', export:'Xuất video với giọng NamMinh', history:'Lịch sử kịch bản'}[currentPage];
+  $('page-title').textContent = {cast:'Nhân vật & bối cảnh',idea:'Bạn muốn giải thích điều gì?', design:'Thiết kế cảnh bằng Remotion', preview:'Kiểm tra trước khi xuất', export:'Xuất video với giọng NamMinh', history:'Lịch sử kịch bản'}[currentPage];
   $('page-number').textContent = {idea:'01 / 03', design:'02 / 03', preview:'03 / 03', export:'03 / 03', history:'Lịch sử trên máy'}[currentPage];
+  const portrait=state.video_mode!=='long';
+  document.querySelector('[data-page="cast"]').hidden=!portrait;
+  document.querySelector('[data-page="design"] span').textContent=portrait?'03':'02';
+  document.querySelector('[data-page="export"] span').textContent=portrait?'04':'03';
+  if(portrait && currentPage!=='history') $('page-number').textContent=({idea:'01',cast:'02',design:'03',export:'04'})[currentPage]+' / 04';
+  $('cast-page').hidden=currentPage!=='cast';
   $('footer-status').textContent = 'Dự án · ' + title;
   $('page-actions').replaceChildren();
   if (currentPage === 'history') {
@@ -127,7 +134,7 @@ function renderShell() {
 
   }
   $('idea-page').hidden = currentPage !== 'idea';
-  $('scene-page').hidden = ['idea','history','export'].includes(currentPage);
+  $('scene-page').hidden = ['idea','cast','history','export'].includes(currentPage);
   $('export-page').hidden = currentPage !== 'export';
   $('script-history-page').hidden = currentPage !== 'history';
   $('remotion-status').hidden = currentPage !== 'design';
@@ -266,6 +273,7 @@ function render() {
   renderShell();
   renderCodexAccount();
   for (const id of ['idea-page','script-history-page','controls','scene-progress','viewer','editor','feedback','revisions','export-page','voice-panel','final-review','continuous-preview']) $(id).replaceChildren();
+  if(currentPage==='cast'){ renderCast(); return; }
   if (currentPage === 'idea') { renderIdea(); return; }
   if (currentPage === 'history') { renderScriptHistory(); return; }
   if (currentPage === 'export') { renderExport(); return; }
